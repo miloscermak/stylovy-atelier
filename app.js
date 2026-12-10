@@ -73,6 +73,7 @@
     styleNameInput: $('styleNameInput'),
     triggerWordInput: $('triggerWordInput'),
     trainStepsSelect: $('trainStepsSelect'),
+    trainCaptionCheck: $('trainCaptionCheck'),
     datasetMaxSide: $('datasetMaxSide'),
     trainCostEstimate: $('trainCostEstimate'),
     startTrainBtn: $('startTrainBtn'),
@@ -166,6 +167,7 @@
       imageCount: num(s.imageCount),
       trainCostUsd: num(s.trainCostUsd),
       trainDurationMs: num(s.trainDurationMs),
+      captioned: s.captioned === true,
       createdAt: typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString()
     };
   }
@@ -514,11 +516,12 @@
       const costPart = style.trainCostUsd ? fmtUsd(style.trainCostUsd) : 'vlastní';
       const durPart = style.trainDurationMs ? ` · ${fmtDuration(style.trainDurationMs)}` : '';
       const imgPart = style.imageCount ? ` · ${style.imageCount} obr.` : '';
+      const capPart = style.captioned ? ' · s popisky' : '';
       item.innerHTML = `
         ${thumbHtml}
         <div class="style-info">
           <div class="style-name">${escapeHtml(style.name)}</div>
-          <div class="style-meta">trigger: ${escapeHtml(style.triggerWord || '—')} · ${costPart}${durPart}${imgPart}</div>
+          <div class="style-meta">trigger: ${escapeHtml(style.triggerWord || '—')} · ${costPart}${durPart}${imgPart}${capPart}</div>
         </div>
         <button type="button" class="btn btn-danger">Smazat</button>`;
       item.addEventListener('click', (e) => {
@@ -667,6 +670,48 @@
     }
     renderDataset();
   }
+  // Popis obsahu tréninkového obrázku. Záměrně bez stylu a techniky:
+  // kdyby popisek říkal „pencil sketch“, styl by se navázal na tato slova místo na trigger.
+  const TRAIN_CAPTION_PROMPT = 'Describe only the content of this image in one sentence of at most 30 words: '
+    + 'the subjects, their pose, clothing and expression, objects, setting and composition. '
+    + 'Do not mention the art style, medium, technique, lines, shading or colors, and do not say it is a drawing, '
+    + 'sketch, illustration, painting or photo. Start directly with the subject, for example: '
+    + '"a woman sitting on a chair with her legs crossed, looking to the left".';
+
+  async function captionTrainingImage(file) {
+    // Menší kopie stačí a nahraje se rychleji
+    const p = await processImageToBytes(file, 768, 0);
+    const url = await falUploadBlob(p.blob, `caption_${Date.now()}.jpg`, 'image/jpeg');
+    const res = await falQueueRun('fal-ai/any-llm/vision', { prompt: TRAIN_CAPTION_PROMPT, image_urls: [url] }, {
+      pollMs: 800, signal: AbortSignal.timeout(120_000)
+    });
+    if (res?.error) throw new Error(String(res.error));
+    return String(res?.output || '').replace(/\s+/g, ' ').replace(/^["'\s]+|["'.\s]+$/g, '').trim();
+  }
+
+  // Popíše celý dataset (4 obrázky současně). Pár selhání nevadí – ty obrázky dostanou jen trigger.
+  async function captionDataset(files, triggerWord) {
+    const captions = new Array(files.length).fill('');
+    let done = 0, failed = 0, next = 0;
+    appendLog(`Popisuji obsah ${files.length} obrázků (fal-ai/any-llm/vision)…`, 'info');
+    const worker = async () => {
+      while (next < files.length) {
+        const i = next++;
+        try { captions[i] = await captionTrainingImage(files[i]); }
+        catch (e) { failed++; console.warn('Popisek selhal:', e); }
+        done++;
+        if (done % 10 === 0 || done === files.length) appendLog(`Popsáno ${done}/${files.length}…`);
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
+    if (failed > files.length / 5) {
+      throw new Error(`Nepodařilo se popsat ${failed} z ${files.length} obrázků. Zkuste to znovu, nebo popisky vypněte.`);
+    }
+    if (failed) appendLog(`Bez popisku (selhal): ${failed} z ${files.length} – tyto obrázky dostanou jen klíčové slovo.`, 'err');
+    // Za klíčovým slovem pokračuje věta malým písmenem („STYL_X, a woman…“)
+    return captions.map((c) => (c ? `${triggerWord}, ${c.charAt(0).toLowerCase()}${c.slice(1)}` : triggerWord));
+  }
+
   async function runTraining() {
     clearAlert(els.trainAlert);
     // Snapshot datasetu – uživatel může během tréninku mazat náhledy, to nesmí rozbít běžící smyčku
@@ -683,6 +728,7 @@
     const steps = parseInt(els.trainStepsSelect.value, 10) || 1000;
     const maxSide = parseInt(els.datasetMaxSide.value, 10);
     const trainCostUsd = steps * PRICE_PER_TRAIN_STEP;
+    const useCaptions = els.trainCaptionCheck.checked;
 
     setTrainingBusy(true);
     els.trainLogPanel.innerHTML = '';
@@ -698,6 +744,17 @@
         const p = await processImageToBytes(files[i], maxSide, 0);
         entries.push({ name: `img_${String(i + 1).padStart(3, '0')}.${p.ext}`, data: p.bytes });
       }
+
+      // Popisky: každý obrázek dostane „TRIGGER, popis obsahu“ ve stejnojmenném .txt.
+      // Model se pak naučí jen techniku (navázanou na trigger), ne obsah datasetu.
+      if (useCaptions) {
+        const captions = await captionDataset(files, triggerWord);
+        appendLog(`Ukázka popisku: „${captions.find((c) => c !== triggerWord) || triggerWord}“`, 'info');
+        const enc = new TextEncoder();
+        captions.forEach((text, i) => {
+          entries.push({ name: entries[i].name.replace(/\.[^.]+$/, '.txt'), data: enc.encode(text) });
+        });
+      }
       const zipBlob = createZipBlob(entries);
       // Nad ~90 MB oficiální klient přepíná na vícedílný upload, který tu není – raději to říct předem
       if (zipBlob.size > 90 * 1048576) {
@@ -707,15 +764,17 @@
       const zipUrl = await falUploadBlob(zipBlob, `style_dataset_${Date.now()}.zip`, 'application/zip');
       // Náhled teď, dokud máme soubory – po obnovení stránky už nebudou k dispozici
       const thumb = await makeTinyThumbDataUrl(files[0]);
-      appendLog(`Nahráno. Spouštím trénink (${steps} kroků, trigger: ${triggerWord}, is_style: true)…`, 'info');
+      appendLog(`Nahráno. Spouštím trénink (${steps} kroků, trigger: ${triggerWord}, ${useCaptions ? 's popisky' : 'bez popisků'})…`, 'info');
 
+      // is_style podle dokumentace fal.ai vypíná vlastní popisky a použije jen trigger –
+      // s popisky proto trénujeme bez něj (a bez masek, ty jsou pro portréty).
       const { status_url, response_url, cancel_url } = await falQueueSubmit('fal-ai/flux-lora-fast-training', {
-        images_data_url: zipUrl, steps, trigger_word: triggerWord, is_style: true, create_masks: false
+        images_data_url: zipUrl, steps, trigger_word: triggerWord, is_style: !useCaptions, create_masks: false
       });
       job = {
         statusUrl: status_url, responseUrl: response_url,
         cancelUrl: cancel_url || status_url.replace(/\/status$/, '/cancel'),
-        styleName, triggerWord, steps, imageCount: count, trainCostUsd, thumb, startedAt
+        styleName, triggerWord, steps, imageCount: count, trainCostUsd, thumb, startedAt, captioned: useCaptions
       };
       savePendingTraining(job);
       appendLog('Úloha přijata na fal.ai. Stránku teď můžete zavřít – po návratu se sledování tréninku obnoví.', 'info');
@@ -764,7 +823,7 @@
         style = {
           id: 'style_' + Date.now(), name: job.styleName, triggerWord: job.triggerWord, loraUrl,
           thumb: job.thumb, steps: job.steps, imageCount: job.imageCount, trainCostUsd: job.trainCostUsd,
-          trainDurationMs: durationMs, createdAt: new Date().toISOString()
+          trainDurationMs: durationMs, createdAt: new Date().toISOString(), captioned: !!job.captioned
         };
         state.styles.unshift(style);
         state.sessionSpendUsd += job.trainCostUsd;

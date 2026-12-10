@@ -15,7 +15,10 @@ Webová aplikace, která naučí model FLUX výtvarný styl z 10–50 obrázků 
 - **Přístup k úložišti jen přes `storeGet/storeSet/storeRemove`.** `localStorage` může v prohlížeči chybět nebo házet výjimky a aplikace musí běžet dál.
 
 ## fal.ai API (ověřeno 12/2026)
-- Trénink: `fal-ai/flux-lora-fast-training`, $2 za 1 000 kroků (lineárně), `is_style: true`
+- Trénink: `fal-ai/flux-lora-fast-training`, $2 za 1 000 kroků (lineárně).
+  - **S popisky (výchozí):** každý obrázek se popíše přes `fal-ai/any-llm/vision` (vstup `prompt` + `image_urls`, výstup `output`). Prompt záměrně zakazuje zmínky o stylu a technice. Do ZIPu jde `img_001.txt` s textem `TRIGGER, popis obsahu`. Trénink jde s `is_style: false`, protože `is_style` podle dokumentace vlastní popisky vypíná a při vlastních popiscích fal.ai trigger sám nepřidá. Důvod: bez popisků se model učí i obsah datasetu a pak ho kreslí do všeho (ověřeno: fotka muže na pódiu → žena na židli z datasetu).
+  - **Bez popisků:** `is_style: true`, popisek je jen trigger.
+  - Cenu `any-llm/vision` se z webu fal.ai nepodařilo ověřit (standardní model, řádově centy za dataset).
 - Generování: `fal-ai/flux-lora` a `fal-ai/flux-lora/image-to-image`, $0.035/MP, **zaokrouhleno nahoru na celé MP**. Proto mají všechny formáty ≤ 1 MP (1 024 × 1 024 by se účtovalo jako 2 MP).
 - Fronta: `https://queue.fal.run/{endpoint}`, stavy jen `IN_QUEUE`, `IN_PROGRESS` a `COMPLETED` (chyba = pole `error` u COMPLETED). Zrušení: `PUT cancel_url`.
 - Upload: `POST https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3`, pak `PUT` na `upload_url`. Nad 90 MB by byl potřeba vícedílný upload, ten aplikace nemá a ZIP nad 90 MB odmítne.

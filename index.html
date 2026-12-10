@@ -59,7 +59,7 @@
   <section class="card">
     <div class="section-head">
       <div><h2><span class="step-tag">Krok 1</span>Naučit se výtvarný styl</h2></div>
-      <span class="section-note">Endpoint <span class="mono">fal-ai/flux-lora-fast-training</span> (<span class="mono">is_style: true</span>) · $0.002 / krok</span>
+      <span class="section-note">Endpoint <span class="mono">fal-ai/flux-lora-fast-training</span> · $2 za 1 000 kroků</span>
     </div>
 
     <div id="trainAlert" class="alert"></div>
@@ -118,6 +118,11 @@
             </select>
           </div>
         </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="trainCaptionCheck" checked>
+          <span>Automaticky popsat obsah obrázků (doporučeno – model se pak naučí jen techniku, ne to, co je na obrázcích; pár centů navíc)</span>
+        </label>
 
         <div class="estimate-box">
           <div>
