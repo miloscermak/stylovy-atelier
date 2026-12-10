@@ -19,6 +19,8 @@ Webová aplikace, která naučí model FLUX výtvarný styl z 10–50 obrázků 
 - Generování: `fal-ai/flux-lora` a `fal-ai/flux-lora/image-to-image`, $0.035/MP, **zaokrouhleno nahoru na celé MP**. Proto mají všechny formáty ≤ 1 MP (1 024 × 1 024 by se účtovalo jako 2 MP).
 - Fronta: `https://queue.fal.run/{endpoint}`, stavy jen `IN_QUEUE`, `IN_PROGRESS` a `COMPLETED` (chyba = pole `error` u COMPLETED). Zrušení: `PUT cancel_url`.
 - Upload: `POST https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3`, pak `PUT` na `upload_url`. Nad 90 MB by byl potřeba vícedílný upload, ten aplikace nemá a ZIP nad 90 MB odmítne.
+- FLUX vyžaduje rozměry dělitelné 16. Všechny velikosti počítá `fitForFlux()`, předvolby v HTML jsou ručně zvolené násobky 16 do 1 MP.
+- Image-to-image: výchozí `strength` je 0,85 (jako ve fal.ai). Při nižší síle styl na fotku skoro nepřejde.
 - Výstup obsahuje `has_nsfw_concepts`. Zablokovaný obrázek je černý a účtuje se.
 
 ## Jak to funguje

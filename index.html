@@ -103,7 +103,7 @@
               <option value="500">500 kroků — rychlý test ($1.00)</option>
               <option value="1000" selected>1 000 kroků — vyvážený styl ($2.00)</option>
               <option value="1500">1 500 kroků — detailnější styl ($3.00)</option>
-              <option value="2000">2 000 kroků — silný styl ($4.00)</option>
+              <option value="2000">2 000 kroků — hrozí přeučení ($4.00)</option>
             </select>
           </div>
           <div class="field">
@@ -237,9 +237,9 @@
         <div id="i2iStrengthWrap" class="field" style="display:none;">
           <label for="strengthRange">
             <span>Síla přeměny fotky (strength)</span>
-            <span class="hint"><span id="strengthVal">0.68</span> · 0.25 věrné fotce ↔ 0.95 volné</span>
+            <span class="hint"><span id="strengthVal">0.85</span> · 0.25 věrné fotce ↔ 0.95 volné</span>
           </label>
-          <input type="range" id="strengthRange" min="0.25" max="0.95" step="0.01" value="0.68">
+          <input type="range" id="strengthRange" min="0.25" max="0.95" step="0.01" value="0.85">
         </div>
       </div>
 
@@ -248,11 +248,11 @@
           <div class="field" id="resolutionField">
             <label for="sizeSelect">Formát a rozlišení</label>
             <select id="sizeSelect">
-              <option value="1000x1000" selected>1:1 — 1000 × 1000 (1,0 MP · $0.035)</option>
+              <option value="992x992" selected>1:1 — 992 × 992 (1,0 MP · $0.035)</option>
               <option value="1152x864">4:3 — 1152 × 864 (1,0 MP · $0.035)</option>
               <option value="864x1152">3:4 — 864 × 1152 (1,0 MP · $0.035)</option>
               <option value="1280x768">5:3 — 1280 × 768 (1,0 MP · $0.035)</option>
-              <option value="1328x744">16:9 — 1328 × 744 (1,0 MP · $0.035)</option>
+              <option value="1328x752">16:9 — 1328 × 752 (1,0 MP · $0.035)</option>
             </select>
           </div>
           <div class="field">

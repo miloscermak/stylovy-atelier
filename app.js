@@ -304,6 +304,15 @@
       img.src = url;
     });
   }
+  // FLUX pracuje jen s rozměry dělitelnými 16 (jinak je server potichu ořízne a obraz se posune).
+  // Zároveň nepřekročit limit megapixelů, protože fal.ai účtuje každý započatý MP.
+  function fitForFlux(width, height, maxMp) {
+    const s = Math.min(1, Math.sqrt((maxMp * 1_000_000) / (width * height)));
+    return {
+      w: Math.max(256, Math.floor((width * s) / 16) * 16),
+      h: Math.max(256, Math.floor((height * s) / 16) * 16)
+    };
+  }
   async function processImageToBytes(file, maxSide, maxMp = 0) {
     if (maxSide === 0 && maxMp === 0) {
       return { bytes: new Uint8Array(await file.arrayBuffer()), ext: (file.name.split('.').pop() || 'jpg').toLowerCase() };
@@ -315,11 +324,7 @@
         const s = maxSide / Math.max(w, h);
         w = Math.round(w * s); h = Math.round(h * s);
       }
-      if (maxMp > 0 && (w * h) > maxMp * 1_000_000) {
-        const s = Math.sqrt((maxMp * 1_000_000) / (w * h));
-        w = Math.max(64, Math.floor((w * s) / 8) * 8);
-        h = Math.max(64, Math.floor((h * s) / 8) * 8);
-      }
+      if (maxMp > 0) ({ w, h } = fitForFlux(w, h, maxMp));
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
       const ctx = c.getContext('2d');
@@ -540,17 +545,11 @@
   }
   function updateGenControls() {
     const n = parseInt(els.numImagesSelect.value, 10) || 1;
-    let w = 1000, h = 1000;
+    let w = 992, h = 992;
     if (state.genMode === 't2i') {
       [w, h] = els.sizeSelect.value.split('x').map(Number);
     } else if (state.refPhoto) {
-      w = state.refPhoto.width; h = state.refPhoto.height;
-      const maxPx = parseFloat(els.refMaxMp.value) * 1_000_000;
-      if (w * h > maxPx) {
-        const s = Math.sqrt(maxPx / (w * h));
-        w = Math.floor((w * s) / 8) * 8;
-        h = Math.floor((h * s) / 8) * 8;
-      }
+      ({ w, h } = fitForFlux(state.refPhoto.width, state.refPhoto.height, parseFloat(els.refMaxMp.value)));
     }
     const single = calcImageCost(w, h);
     const totalUsd = single.usd * n;
@@ -674,9 +673,12 @@
     const count = files.length;
     if (count < 10 || count > 50) return showAlert(els.trainAlert, 'Nahrajte prosím 10 až 50 obrázků.');
 
-    const styleName = els.styleNameInput.value.trim() || `Styl ${new Date().toLocaleDateString('cs-CZ')}`;
-    // Bez vlastního triggeru stejná podoba jako při automatickém vyplnění (STYL_…)
-    const triggerWord = slugifyTrigger(els.triggerWordInput.value.trim() || `STYL_${slugifyTrigger(styleName)}`) || 'STYL_VLASTNI';
+    const typedName = els.styleNameInput.value.trim();
+    const styleName = typedName || `Styl ${new Date().toLocaleDateString('cs-CZ')}`;
+    // Trigger z data („STYL_STYL_9_12_2026“) je dlouhý a plný číslic, model se ho učí špatně.
+    // Bez názvu proto krátké náhodné slovo z písmen.
+    const randomWord = () => Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPRSTUVXZ'[Math.floor(Math.random() * 21)]).join('');
+    const triggerWord = slugifyTrigger(els.triggerWordInput.value.trim() || `STYL_${typedName ? slugifyTrigger(typedName) : randomWord()}`);
     const steps = parseInt(els.trainStepsSelect.value, 10) || 1000;
     const maxSide = parseInt(els.datasetMaxSide.value, 10);
     const trainCostUsd = steps * PRICE_PER_TRAIN_STEP;
@@ -867,7 +869,7 @@
     const numSteps = clamp(parseInt(els.stepsInput.value, 10) || 28, els.stepsInput);
     const guidance = clamp(parseFloat(els.guidanceInput.value) || 3.5, els.guidanceInput);
     const seed = els.seedInput.value.trim() !== '' ? parseInt(els.seedInput.value.trim(), 10) : undefined;
-    const strength = parseFloat(els.strengthRange.value) || 0.68;
+    const strength = parseFloat(els.strengthRange.value) || 0.85;
 
     state.isGenerating = true;
     updateGenControls();
