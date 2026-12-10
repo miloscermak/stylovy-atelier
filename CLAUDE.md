@@ -20,7 +20,8 @@ Webová aplikace, která naučí model FLUX výtvarný styl z 10–50 obrázků 
 - Fronta: `https://queue.fal.run/{endpoint}`, stavy jen `IN_QUEUE`, `IN_PROGRESS` a `COMPLETED` (chyba = pole `error` u COMPLETED). Zrušení: `PUT cancel_url`.
 - Upload: `POST https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3`, pak `PUT` na `upload_url`. Nad 90 MB by byl potřeba vícedílný upload, ten aplikace nemá a ZIP nad 90 MB odmítne.
 - FLUX vyžaduje rozměry dělitelné 16. Všechny velikosti počítá `fitForFlux()`, předvolby v HTML jsou ručně zvolené násobky 16 do 1 MP.
-- Image-to-image: výchozí `strength` je 0,85 (jako ve fal.ai). Při nižší síle styl na fotku skoro nepřejde.
+- Image-to-image: výchozí `strength` je 0,7. Při 0,85 (výchozí ve fal.ai) model u silného stylu fotku úplně přemaluje obsahem z datasetu (ověřeno na skutečném výsledku).
+- Před image-to-image se fotka automaticky popíše modelem `fal-ai/florence-2-large/detailed-caption` (vstup `image_url`, výstup `results`) a popis jde do promptu. Bez něj model kreslí obsah tréninkových obrázků, protože trénink s `is_style` používá jako popis jen klíčové slovo.
 - Výstup obsahuje `has_nsfw_concepts`. Zablokovaný obrázek je černý a účtuje se.
 
 ## Jak to funguje

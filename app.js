@@ -104,6 +104,7 @@
     triggerHint: $('triggerHint'),
     promptInput: $('promptInput'),
     autoTriggerCheck: $('autoTriggerCheck'),
+    autoCaptionCheck: $('autoCaptionCheck'),
     i2iStrengthWrap: $('i2iStrengthWrap'),
     strengthRange: $('strengthRange'),
     strengthVal: $('strengthVal'),
@@ -848,19 +849,32 @@
     els.refPhotoPreview.style.display = 'flex';
     updateGenControls();
   }
+  // Doplní klíčové slovo stylu, pokud v promptu chybí. Prázdný prompt (fotka bez popisu) dostane aspoň obecný základ.
+  function buildStylePrompt(base, style) {
+    const trigger = style.triggerWord;
+    if (!base) return trigger ? `An artwork in the style of ${trigger}` : 'An artwork';
+    if (!els.autoTriggerCheck.checked || !trigger) return base;
+    const re = new RegExp(trigger.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    return re.test(base) ? base : `${base.replace(/[.\s]+$/, '')}, in the style of ${trigger}`;
+  }
+
+  // Popis fotky modelem Florence-2 na fal.ai (podle ceníku prakticky zdarma)
+  async function describePhoto(imageUrl) {
+    const res = await falQueueRun('fal-ai/florence-2-large/detailed-caption', { image_url: imageUrl }, {
+      pollMs: 700, signal: AbortSignal.timeout(90_000)
+    });
+    const caption = String(res?.results || '').replace(/\s+/g, ' ').trim();
+    if (!caption) throw new Error('Popis fotky se nepodařil – zkuste napsat do promptu, co na fotce je.');
+    return caption;
+  }
+
   async function runGeneration() {
     clearAlert(els.genAlert);
     const style = getActiveStyle();
     if (!style) return showAlert(els.genAlert, 'Nejprve vyberte nebo natrénujte výtvarný styl.');
-    let prompt = els.promptInput.value.trim();
-    if (state.genMode === 't2i' && !prompt) return showAlert(els.genAlert, 'Zadejte textový prompt.');
+    const userPrompt = els.promptInput.value.trim();
+    if (state.genMode === 't2i' && !userPrompt) return showAlert(els.genAlert, 'Zadejte textový prompt.');
     if (state.genMode === 'i2i' && !state.refPhoto) return showAlert(els.genAlert, 'Nahrajte předlohovou fotografii.');
-
-    if (!prompt && state.genMode === 'i2i') prompt = style.triggerWord ? `An artwork in the style of ${style.triggerWord}` : 'An artwork';
-    else if (els.autoTriggerCheck.checked && style.triggerWord) {
-      const re = new RegExp(style.triggerWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      if (!re.test(prompt)) prompt = `${prompt}, in the style of ${style.triggerWord}`;
-    }
 
     const loraScale = parseFloat(els.loraScaleRange.value) || 1.0;
     const numImages = parseInt(els.numImagesSelect.value, 10) || 1;
@@ -869,18 +883,20 @@
     const numSteps = clamp(parseInt(els.stepsInput.value, 10) || 28, els.stepsInput);
     const guidance = clamp(parseFloat(els.guidanceInput.value) || 3.5, els.guidanceInput);
     const seed = els.seedInput.value.trim() !== '' ? parseInt(els.seedInput.value.trim(), 10) : undefined;
-    const strength = parseFloat(els.strengthRange.value) || 0.85;
+    const strength = parseFloat(els.strengthRange.value) || 0.7;
 
     state.isGenerating = true;
     updateGenControls();
     const startedAt = performance.now();
-    const timer = setInterval(() => { els.genTimer.textContent = `Generuji: ${fmtDuration(performance.now() - startedAt)}`; }, 100);
+    let phase = 'Generuji';
+    const timer = setInterval(() => { els.genTimer.textContent = `${phase}: ${fmtDuration(performance.now() - startedAt)}`; }, 100);
 
     let refPreviewUrl = null;
+    let prompt = userPrompt;
     try {
       let endpointId = 'fal-ai/flux-lora';
       const payload = {
-        prompt, loras: [{ path: style.loraUrl, scale: loraScale }],
+        loras: [{ path: style.loraUrl, scale: loraScale }],
         num_images: numImages, num_inference_steps: numSteps, guidance_scale: guidance,
         output_format: 'png', enable_safety_checker: true
       };
@@ -899,7 +915,19 @@
         payload.image_url = await falUploadBlob(p.blob, `ref_${Date.now()}.jpg`, 'image/jpeg');
         // Velikost výstupu explicitně – bez ní API nezaručuje, že odpovídá fotce, a odhad ceny by nemusel sedět
         payload.image_size = { width: p.width, height: p.height };
+
+        // Bez popisu obsahu model nekreslí fotku, ale to, co se naučil z datasetu
+        // (u stylu trénovaného jen na klíčové slovo je v něm „zapečený“ i obsah tréninkových obrázků)
+        if (els.autoCaptionCheck.checked) {
+          phase = 'Popisuji fotku';
+          const caption = await describePhoto(payload.image_url);
+          prompt = userPrompt ? `${caption} ${userPrompt}` : caption;
+          phase = 'Generuji';
+        }
       }
+
+      payload.prompt = buildStylePrompt(prompt, style);
+      prompt = payload.prompt;
 
       const result = await falQueueRun(endpointId, payload, { pollMs: 1000, signal: AbortSignal.timeout(GEN_TIMEOUT_MS) });
       const totalDurationMs = performance.now() - startedAt;

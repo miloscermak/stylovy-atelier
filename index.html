@@ -234,12 +234,19 @@
           <span>Automaticky doplnit klíčové slovo stylu do promptu, pokud v něm chybí</span>
         </label>
 
-        <div id="i2iStrengthWrap" class="field" style="display:none;">
-          <label for="strengthRange">
-            <span>Síla přeměny fotky (strength)</span>
-            <span class="hint"><span id="strengthVal">0.85</span> · 0.25 věrné fotce ↔ 0.95 volné</span>
+        <div id="i2iStrengthWrap" style="display:none;">
+          <label class="check-row">
+            <input type="checkbox" id="autoCaptionCheck" checked>
+            <span>Automaticky popsat, co je na fotce (doporučeno – jinak model kreslí obsah tréninkových obrázků)</span>
           </label>
-          <input type="range" id="strengthRange" min="0.25" max="0.95" step="0.01" value="0.85">
+          <div class="field">
+            <label for="strengthRange">
+              <span>Síla přeměny fotky (strength)</span>
+              <span class="hint"><span id="strengthVal">0.70</span> · 0.25 věrné fotce ↔ 0.95 volné</span>
+            </label>
+            <input type="range" id="strengthRange" min="0.25" max="0.95" step="0.01" value="0.7">
+            <div class="small-muted">Když výsledek nepřipomíná fotku, snižte sílu přeměny nebo sílu stylu.</div>
+          </div>
         </div>
       </div>
 
