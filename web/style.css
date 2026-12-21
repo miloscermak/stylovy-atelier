@@ -396,7 +396,56 @@ details summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var
 
 .small-muted { font-size: 14px; color: var(--ink-muted); }
 
+/* Patička s podpisem AIdventu */
+footer { max-width: 1180px; margin: 0 auto; padding: 0 24px 40px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; font-size: 14px; color: var(--ink-muted); }
+footer p { margin: 0; }
+a.aidvent-signature {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  max-inline-size: 100%;
+  min-block-size: 2.65rem;
+  box-sizing: border-box;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid #d2c8b6;
+  border-radius: 0.35rem;
+  background: #f3ecdc;
+  color: #1c1a17;
+  font: 600 0.8125rem/1.2 system-ui, sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  text-decoration: none;
+  text-transform: none;
+  vertical-align: middle;
+}
+
+.aidvent-signature__mark {
+  flex: none;
+  color: #c4301c;
+  font: italic 700 1.45rem/1 Caveat, "Segoe Print", "Bradley Hand", cursive;
+  transform: rotate(-8deg);
+}
+
+.aidvent-signature__credit {
+  display: block;
+  margin-top: 0.12rem;
+  color: #52473d;
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+a.aidvent-signature:hover .aidvent-signature__title {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+a.aidvent-signature:focus-visible {
+  outline: 2px solid #c4301c;
+  outline-offset: 2px;
+}
+
 @media (max-width: 880px) {
+  footer { padding: 0 16px 32px; }
   .grid-2, .hero-inner { grid-template-columns: minmax(0, 1fr); }
   .hero-inner { gap: 32px; padding: 28px 18px 40px; }
   .header-stats { display: none; }

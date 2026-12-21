@@ -1,6 +1,6 @@
-# Statická stránka bez build kroku
+# Statická stránka bez build kroku. Ven jde jen složka web, dokumentace projektu ne.
 [build]
-  publish = "."
+  publish = "web"
 
 # Bezpečnostní hlavičky: CSP zakazuje cizí a inline skripty,
 # takže ani případně vložené HTML nemůže ukrást API klíč uživatele.

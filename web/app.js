@@ -354,14 +354,17 @@
       img.src = url;
     });
   }
-  // FLUX pracuje jen s rozměry dělitelnými 16 (jinak je server potichu ořízne a obraz se posune).
-  // Zároveň nepřekročit limit megapixelů, protože fal.ai účtuje každý započatý MP.
+  // FLUX pracuje jen s rozměry dělitelnými 16 a nejlíp kolem 1 MP. fal.ai účtuje každý započatý MP,
+  // takže malou fotku zvětšíme na 1 MP (stojí stejně) a velkou zmenšíme pod zvolený limit.
+  // Panorama delší než 3 : 1 se ořízne. Vrací i výřez předlohy, aby se obraz nikdy nedeformoval.
+  const MAX_ASPECT = 3;
   function fitForFlux(width, height, maxMp) {
-    const s = Math.min(1, Math.sqrt((maxMp * 1_000_000) / (width * height)));
-    return {
-      w: Math.max(256, Math.floor((width * s) / 16) * 16),
-      h: Math.max(256, Math.floor((height * s) / 16) * 16)
-    };
+    const cw = Math.min(width, height * MAX_ASPECT), ch = Math.min(height, width * MAX_ASPECT);
+    const targetPx = Math.min(maxMp, Math.max(1, (cw * ch) / 1_000_000)) * 1_000_000;
+    const scale = Math.sqrt(targetPx / (cw * ch));
+    const w = Math.floor((cw * scale) / 16) * 16, h = Math.floor((ch * scale) / 16) * 16;
+    const sw = Math.min(cw, ch * (w / h)), sh = sw * (h / w);
+    return { w, h, sw, sh, cropped: cw < width || ch < height };
   }
   async function processImageToBytes(file, maxSide, maxMp = 0) {
     if (maxSide === 0 && maxMp === 0) {
@@ -374,14 +377,17 @@
         const s = maxSide / Math.max(w, h);
         w = Math.round(w * s); h = Math.round(h * s);
       }
-      if (maxMp > 0) ({ w, h } = fitForFlux(w, h, maxMp));
+      // Výřez předlohy: normálně celý obrázek, u generování podle fotky střed v přesném poměru výsledku
+      let sw = img.naturalWidth, sh = img.naturalHeight;
+      if (maxMp > 0) ({ w, h, sw, sh } = fitForFlux(img.naturalWidth, img.naturalHeight, maxMp));
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
       const ctx = c.getContext('2d');
       // JPEG nemá průhlednost – bez bílého podkladu by z průhledných PNG vzniklo černé pozadí
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(img, 0, 0, w, h);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, 0, 0, w, h);
       const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.91));
       if (!blob) throw new Error(`Obrázek ${file.name} se nepodařilo zpracovat (možná je moc velký).`);
       return { bytes: new Uint8Array(await blob.arrayBuffer()), blob, width: w, height: h, ext: 'jpg' };
@@ -626,7 +632,9 @@
     if (state.genMode === 't2i') {
       [w, h] = els.sizeSelect.value.split('x').map(Number);
     } else if (state.refPhoto) {
-      ({ w, h } = fitForFlux(state.refPhoto.width, state.refPhoto.height, parseFloat(els.refMaxMp.value)));
+      const fit = fitForFlux(state.refPhoto.width, state.refPhoto.height, parseFloat(els.refMaxMp.value));
+      ({ w, h } = fit);
+      els.refPhotoDims.textContent = `${state.refPhoto.width} × ${state.refPhoto.height} → ${w} × ${h}${fit.cropped ? ', kraje se oříznou' : ''}`;
     }
     const single = calcImageCost(w, h);
     const totalUsd = single.usd * n;
@@ -798,6 +806,8 @@
     }, {
       pollMs: 800, signal: AbortSignal.timeout(120_000)
     });
+    // Popisky se účtují podle tokenů, skutečnou cenu vrací až odpověď
+    if (res?.usage?.cost > 0) { state.sessionSpendUsd += res.usage.cost; updateSessionStats(); }
     const caption = String(res?.output || '').replace(/\s+/g, ' ').replace(/^["'\s]+|["'.\s]+$/g, '').trim();
     // Prázdná odpověď je taky selhání, jinak by se do statistiky nezapočítala
     if (!caption) throw new Error('Model vrátil prázdný popis.');
@@ -1045,7 +1055,6 @@
     state.refPhoto = { file, url, name: file.name, width: img.naturalWidth, height: img.naturalHeight };
     els.refPhotoImg.src = url;
     els.refPhotoName.textContent = file.name;
-    els.refPhotoDims.textContent = `${img.naturalWidth} × ${img.naturalHeight} px`;
     els.refPhotoPreview.hidden = false;
     els.refDropzone.hidden = true;
     updateGenControls();

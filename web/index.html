@@ -6,6 +6,13 @@
 <title>Stylový ateliér – naučte AI svůj výtvarný styl</title>
 <meta name="description" content="Nahrajte 10 až 50 obrázků v jednom stylu a nechte AI kreslit další stejnou rukou. Běží v prohlížeči s vaším vlastním klíčem k fal.ai.">
 <meta name="theme-color" content="#23277F">
+<meta property="og:title" content="Stylový ateliér – naučte AI kreslit vaší rukou">
+<meta property="og:description" content="Nahrajte 10 až 50 obrázků v jednom stylu a nechte AI kreslit další stejnou rukou. A nanečisto si zdarma překreslete vlastní fotku.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="cs_CZ">
+<meta property="og:url" content="https://stylovy-atelier.netlify.app/">
+<meta property="og:image" content="https://stylovy-atelier.netlify.app/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -19,7 +26,7 @@
       <a href="#trainSection" id="stepStyle"><span class="step-num">2</span>Styl</a>
       <a href="#genSection" id="stepImage"><span class="step-num">3</span>Obrázek</a>
     </nav>
-    <div class="header-stats" title="Odhad podle ceníku fal.ai od otevření stránky, bez drobných za popisování obrázků">
+    <div class="header-stats" title="Odhad podle ceníku fal.ai od otevření stránky">
       Útrata <strong id="sessionSpend">$0.000</strong> <span id="sessionSpendCzk">0,00 Kč</span>
       · obrázků <strong id="sessionCount">0</strong>
     </div>
@@ -146,12 +153,15 @@
           <path class="ln" d="M258 112 C240 90 276 78 258 50 M296 112 C278 86 316 70 298 38 M334 112 C316 90 352 78 334 50"/>
         </g>
       </svg>
+      <canvas id="demoCanvas" class="demo-svg" width="960" height="680" role="img" aria-label="Vaše fotka překreslená vybraným stylem" hidden></canvas>
       <figcaption>
         <div class="demo-row" role="group" aria-label="Motiv">
           <span>Motiv</span>
           <button type="button" data-set-motif="cat" aria-pressed="true">Kocour</button>
           <button type="button" data-set-motif="city" aria-pressed="false">Praha</button>
           <button type="button" data-set-motif="coffee" aria-pressed="false">Káva</button>
+          <button type="button" id="demoPhotoBtn" data-set-motif="photo" aria-pressed="false">Vaše fotka</button>
+          <input type="file" id="demoPhotoInput" accept="image/jpeg,image/png,image/webp" hidden>
         </div>
         <div class="demo-row" role="group" aria-label="Styl">
           <span>Styl</span>
@@ -160,7 +170,7 @@
           <button type="button" data-set-style="pencil" aria-pressed="false">Tužka</button>
           <button type="button" data-set-style="riso" aria-pressed="false">Risografie</button>
         </div>
-        <p>Motiv zůstává, mění se ruka. Přesně tohle se model učí z vašich obrázků. (Ukázku kreslí prohlížeč, ne AI.)</p>
+        <p id="demoNote">Motiv zůstává, mění se ruka. Přesně tohle se model učí z vašich obrázků. (Ukázku kreslí prohlížeč, ne AI.)</p>
       </figcaption>
     </figure>
   </div>
@@ -464,6 +474,17 @@
     <div id="galleryContainer"></div>
   </section>
 </main>
+
+<footer>
+  <a class="aidvent-signature" href="https://aidvent.inspiruj.se/" target="_blank" rel="noopener">
+    <span class="aidvent-signature__mark" aria-hidden="true">AI</span>
+    <span>
+      <span class="aidvent-signature__title">AIdvent 2026 · den 21 <span aria-hidden="true">↗</span></span>
+      <span class="aidvent-signature__credit">Projekt Miloše Čermáka a Inspiruj.se</span>
+    </span>
+  </a>
+  <p>Učte model jen na obrázcích, ke kterým máte práva. <a href="https://github.com/miloscermak/stylovy-atelier" target="_blank" rel="noopener">Kód na GitHubu</a></p>
+</footer>
 
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Zvětšený obrázek">
   <button type="button" class="lightbox-close" id="lightboxClose">Zavřít (Esc)</button>
