@@ -7,6 +7,8 @@
   const STORAGE_KEY_RATE = 'stylovy_atelier_czk_rate';
   const STORAGE_KEY_STYLES = 'stylovy_atelier_styles_v1';
   const STORAGE_KEY_PENDING = 'stylovy_atelier_pending_training';
+  const STORAGE_KEY_GALLERY = 'stylovy_atelier_gallery_v1';
+  const GALLERY_SAVED_MAX = 60;
   const GEN_TIMEOUT_MS = 5 * 60 * 1000;
 
   // Úložiště prohlížeče může chybět nebo házet výjimky (soukromé okno, blokované cookies).
@@ -49,7 +51,8 @@
     selectedStyleId: null,
     genMode: 't2i',
     refPhoto: null,
-    gallery: [],
+    gallery: loadSavedGallery(),
+    pending: null, // { count, startedAt, phase } během generování
     sessionImageCount: 0,
     sessionSpendUsd: 0,
     isTraining: false,
@@ -64,6 +67,11 @@
     forgetKeyBtn: $('forgetKeyBtn'),
     rememberKeyCheck: $('rememberKeyCheck'),
     czkRateInput: $('czkRateInput'),
+    keySection: $('keySection'),
+    heroCta: $('heroCta'),
+    stepKey: $('stepKey'),
+    stepStyle: $('stepStyle'),
+    stepImage: $('stepImage'),
     headerApiStatus: $('headerApiStatus'),
     sessionSpend: $('sessionSpend'),
     sessionSpendCzk: $('sessionSpendCzk'),
@@ -73,6 +81,8 @@
     trainDropzone: $('trainDropzone'),
     trainFileInput: $('trainFileInput'),
     datasetCountBadge: $('datasetCountBadge'),
+    datasetProgress: $('datasetProgress'),
+    trainMissing: $('trainMissing'),
     clearDatasetBtn: $('clearDatasetBtn'),
     trainThumbGrid: $('trainThumbGrid'),
     styleNameInput: $('styleNameInput'),
@@ -125,7 +135,10 @@
     genCostEstimate: $('genCostEstimate'),
     genMpEstimate: $('genMpEstimate'),
     generateBtn: $('generateBtn'),
-    genTimer: $('genTimer'),
+    genMissing: $('genMissing'),
+    ideaRow: $('ideaRow'),
+    surpriseBtn: $('surpriseBtn'),
+    gallerySection: $('gallerySection'),
 
     galleryContainer: $('galleryContainer'),
     avgTimeNote: $('avgTimeNote'),
@@ -140,6 +153,21 @@
       const parsed = JSON.parse(storeGet(local, STORAGE_KEY_STYLES) || '[]');
       return Array.isArray(parsed) ? parsed.filter((s) => s && s.id && s.loraUrl) : [];
     } catch { return []; }
+  }
+
+  // Galerie přežije zavření stránky: ukládají se jen odkazy na fal.ai a údaje, ne samotné obrázky
+  function loadSavedGallery() {
+    try {
+      const parsed = JSON.parse(storeGet(local, STORAGE_KEY_GALLERY) || '[]');
+      return Array.isArray(parsed)
+        ? parsed.filter((g) => g && typeof g.url === 'string' && Number.isFinite(g.costUsd) && Number.isFinite(g.durationMs))
+        : [];
+    } catch { return []; }
+  }
+  function saveGallery() {
+    // refUrl je adresa blob:, která platí jen do zavření stránky
+    const items = state.gallery.slice(0, GALLERY_SAVED_MAX).map((g) => ({ ...g, refUrl: null }));
+    storeSet(local, STORAGE_KEY_GALLERY, JSON.stringify(items));
   }
 
   // Zaplacený trénink, který ještě běží na fal.ai – uložený, aby přežil zavření stránky
@@ -228,12 +256,20 @@
       // durationMs je doba celé dávky – průměrovat po dávkách, ne po obrázcích
       const batches = new Map(state.gallery.map((g) => [g.batchId, g.durationMs]));
       const avgMs = [...batches.values()].reduce((s, d) => s + d, 0) / batches.size;
-      els.avgTimeNote.textContent = `Průměrná délka: ${fmtDuration(avgMs)}`;
-      els.clearGalleryBtn.style.display = 'inline-flex';
+      els.avgTimeNote.textContent = `Průměrně ${fmtDuration(avgMs)} na dávku`;
+      els.clearGalleryBtn.hidden = false;
     } else {
       els.avgTimeNote.textContent = '';
-      els.clearGalleryBtn.style.display = 'none';
+      els.clearGalleryBtn.hidden = true;
     }
+    renderSteps();
+  }
+  // Hotové kroky v záhlaví se vybarví
+  function renderSteps() {
+    els.stepKey.classList.toggle('done', !!state.apiKey);
+    els.stepStyle.classList.toggle('done', state.styles.length > 0);
+    els.stepImage.classList.toggle('done', state.gallery.length > 0);
+    els.heroCta.href = !state.apiKey ? '#keySection' : state.styles.length ? '#genSection' : '#trainSection';
   }
 
   /* Čistě JS ZIP STORE (bez externích knihoven) */
@@ -369,7 +405,12 @@
   /* fal.ai REST klient */
   // Chyba s HTTP statusem – podle něj se rozhoduje, jestli je selhání přechodné
   async function httpError(prefix, resp) {
-    const err = new Error(`${prefix} (${resp.status}): ${await resp.text()}`);
+    const text = await resp.text();
+    let detail = text;
+    // fal.ai posílá vysvětlení v poli detail, někdy jako text, někdy jako seznam chyb
+    try { const d = JSON.parse(text).detail; if (d) detail = typeof d === 'string' ? d : JSON.stringify(d); } catch { /* není to JSON */ }
+    const reason = resp.status === 401 || resp.status === 403 ? 'fal.ai odmítl klíč nebo na účtu došel kredit' : prefix;
+    const err = new Error(`${reason} (${resp.status}): ${detail}`);
     err.status = resp.status;
     return err;
   }
@@ -474,13 +515,13 @@
     const typed = els.apiKeyInput.value.trim();
     if (typed && typed !== state.apiKey) {
       // Uživatel klíč vložil, ale ještě nepotvrdil – jinak by nevěděl, proč jsou tlačítka neaktivní
-      els.headerApiStatus.textContent = 'Klíč vložen – klikněte „Použít“';
+      els.headerApiStatus.textContent = 'Ještě klikněte na Použít';
       els.headerApiStatus.className = 'api-status missing';
     } else if (state.apiKey) {
-      els.headerApiStatus.textContent = state.rememberKey ? 'API klíč zapamatován' : 'API klíč aktivní (do zavření karty)';
+      els.headerApiStatus.textContent = state.rememberKey ? 'Klíč zapamatován' : 'Klíč platí do zavření karty';
       els.headerApiStatus.className = 'api-status ok';
     } else {
-      els.headerApiStatus.textContent = 'API klíč nenastaven';
+      els.headerApiStatus.textContent = 'Klíč zatím chybí';
       els.headerApiStatus.className = 'api-status missing';
     }
     updateTrainControls();
@@ -488,17 +529,10 @@
   }
   function renderDataset() {
     const count = state.trainFiles.length;
-    if (count === 0) {
-      els.datasetCountBadge.className = 'count-badge';
-      els.datasetCountBadge.textContent = '0 / 10–50 obrázků';
-    } else if (count < 10) {
-      els.datasetCountBadge.className = 'count-badge warn';
-      els.datasetCountBadge.textContent = `${count} / 10–50 obrázků (přidejte ještě alespoň ${10 - count})`;
-    } else {
-      // Víc než 50 nastat nemůže – addTrainFiles další soubory nepřidá
-      els.datasetCountBadge.className = 'count-badge ok';
-      els.datasetCountBadge.textContent = `${count} obrázků — připraveno k tréninku`;
-    }
+    // Víc než 50 nastat nemůže – addTrainFiles další soubory nepřidá
+    els.datasetCountBadge.classList.toggle('ok', count >= 10);
+    els.datasetCountBadge.textContent = count < 10 ? `${count} z 10` : plural(count, 'obrázek', 'obrázky', 'obrázků');
+    els.datasetProgress.style.width = `${Math.min(100, count * 10)}%`;
     els.trainThumbGrid.innerHTML = '';
     state.trainFiles.forEach((item) => {
       const div = document.createElement('div');
@@ -517,19 +551,26 @@
     const usd = steps * PRICE_PER_TRAIN_STEP;
     els.trainCostEstimate.textContent = `${fmtUsd(usd)} (~${fmtCzk(usd)})`;
     const valid = state.trainFiles.length >= 10 && state.trainFiles.length <= 50;
-    els.startTrainBtn.disabled = !valid || !state.apiKey.trim() || state.isTraining;
+    els.startTrainBtn.disabled = !valid || !state.apiKey || state.isTraining;
+    els.startTrainBtn.textContent = state.isTraining ? 'Trénink běží…' : 'Natrénovat styl';
+    // Neaktivní tlačítko musí říct, co mu chybí
+    const missing = [];
+    if (!state.apiKey) missing.push('klíč k fal.ai (krok 1)');
+    if (state.trainFiles.length < 10) missing.push(`ještě ${plural(10 - state.trainFiles.length, 'obrázek', 'obrázky', 'obrázků')}`);
+    els.trainMissing.textContent = missing.length && !state.isTraining ? `Chybí ${missing.join(' a ')}.` : '';
     // Zrušit jde jen úlohu, která už je odeslaná na fal.ai
     els.cancelTrainBtn.hidden = !state.trainAbort;
     els.clearDatasetBtn.disabled = state.trainFiles.length === 0 || state.isTraining;
   }
   function renderStyles() {
+    renderSteps();
     els.styleList.innerHTML = '';
     els.activeStyleSelect.innerHTML = '';
     if (state.styles.length === 0) {
-      els.styleList.innerHTML = '<div class="empty-state">Zatím nemáte žádný naučený styl. Nahrajte 10–50 obrázků vlevo a klikněte na „Natrénovat styl“.</div>';
+      els.styleList.innerHTML = '<div class="empty-state">Zatím prázdno. První styl se tu objeví, jakmile doběhne trénink.</div>';
       const opt = document.createElement('option');
       opt.value = '';
-      opt.textContent = '— Nejprve natrénujte nebo přidejte styl —';
+      opt.textContent = 'Zatím žádný styl';
       els.activeStyleSelect.appendChild(opt);
       els.triggerHint.textContent = '';
       updateGenControls();
@@ -541,25 +582,28 @@
       item.className = 'style-item' + (style.id === state.selectedStyleId ? ' selected' : '');
       const thumbHtml = style.thumb
         ? `<img class="style-thumb" src="${escapeHtml(style.thumb)}" alt="">`
-        : '<div class="style-thumb" style="display:flex;align-items:center;justify-content:center;font-family:var(--font-mono);font-size:11px;color:var(--ink-faint);">LoRA</div>';
-      const costPart = style.trainCostUsd ? fmtUsd(style.trainCostUsd) : 'vlastní';
-      const durPart = style.trainDurationMs ? ` · ${fmtDuration(style.trainDurationMs)}` : '';
-      const imgPart = style.imageCount ? ` · ${style.imageCount} obr.` : '';
-      const capPart = style.captioned ? ' · s popisky' : '';
+        : `<span class="style-thumb" aria-hidden="true">${escapeHtml(Array.from(style.name)[0])}</span>`;
+      const meta = [
+        style.imageCount ? `z ${style.imageCount} obrázků` : 'přidaný ručně',
+        style.trainCostUsd ? fmtUsd(style.trainCostUsd) : '',
+        style.trainDurationMs ? fmtDuration(style.trainDurationMs) : '',
+        style.triggerWord
+      ].filter(Boolean).join(' · ');
       item.innerHTML = `
-        ${thumbHtml}
-        <div class="style-info">
-          <div class="style-name">${escapeHtml(style.name)}</div>
-          <div class="style-meta">trigger: ${escapeHtml(style.triggerWord || '—')} · ${costPart}${durPart}${imgPart}${capPart}</div>
-        </div>
+        <button type="button" class="style-pick" aria-pressed="${style.id === state.selectedStyleId}">
+          ${thumbHtml}
+          <span class="style-info">
+            <span class="style-name">${escapeHtml(style.name)}</span>
+            <span class="style-meta">${escapeHtml(meta)}</span>
+          </span>
+        </button>
         <button type="button" class="btn btn-danger">Smazat</button>`;
-      item.addEventListener('click', (e) => {
-        if (e.target.closest('.btn-danger')) return;
+      item.querySelector('.style-pick').addEventListener('click', () => {
         state.selectedStyleId = style.id;
         renderStyles();
       });
       item.querySelector('.btn-danger').addEventListener('click', () => {
-        if (!confirm(`Opravdu odebrat styl „${style.name}“?`)) return;
+        if (!confirm(`Smazat styl „${style.name}“ z knihovny? Bez zálohy z Exportu ho už nevrátíte.`)) return;
         state.styles = state.styles.filter((s) => s.id !== style.id);
         saveStyles();
         renderStyles();
@@ -568,12 +612,12 @@
 
       const opt = document.createElement('option');
       opt.value = style.id;
-      opt.textContent = style.triggerWord ? `${style.name} (${style.triggerWord})` : style.name;
+      opt.textContent = style.name;
       if (style.id === state.selectedStyleId) opt.selected = true;
       els.activeStyleSelect.appendChild(opt);
     });
     const active = getActiveStyle();
-    els.triggerHint.textContent = active?.triggerWord ? `trigger: ${active.triggerWord}` : '';
+    els.triggerHint.textContent = active?.triggerWord ? `doplní se ${active.triggerWord}` : '';
     updateGenControls();
   }
   function updateGenControls() {
@@ -587,60 +631,72 @@
     const single = calcImageCost(w, h);
     const totalUsd = single.usd * n;
     els.genCostEstimate.textContent = `${fmtUsd(totalUsd)} (~${fmtCzk(totalUsd)})`;
-    els.genMpEstimate.textContent = `${single.rawMp.toFixed(2).replace('.', ',')} MP · účtováno ${single.billedMp} MP × ${n}`;
+    els.genMpEstimate.textContent = `${single.rawMp.toFixed(2).replace('.', ',')} MP${n > 1 ? ` × ${n}` : ''}`;
 
     const hasInput = state.genMode === 't2i' ? els.promptInput.value.trim().length > 0 : !!state.refPhoto;
-    els.generateBtn.disabled = !getActiveStyle() || !state.apiKey.trim() || !hasInput || state.isGenerating;
+    els.generateBtn.disabled = !getActiveStyle() || !state.apiKey || !hasInput || state.isGenerating;
+    els.generateBtn.textContent = state.isGenerating ? 'Kreslím…' : `Vygenerovat ${plural(n, 'obrázek', 'obrázky', 'obrázků')}`;
+    const missing = [];
+    if (!state.apiKey) missing.push('klíč k fal.ai (krok 1)');
+    if (!getActiveStyle()) missing.push('styl (krok 2)');
+    if (!hasInput) missing.push(state.genMode === 't2i' ? 'popis obrázku' : 'fotka');
+    els.genMissing.textContent = missing.length && !state.isGenerating ? `Chybí ${missing.join(', ')}.` : '';
   }
   function renderGallery() {
-    if (state.gallery.length === 0) {
-      els.galleryContainer.innerHTML = '<div class="empty-state">Zatím tu nejsou žádné vygenerované obrázky. Jakmile vygenerujete první, zobrazí se zde i s přesnou cenou a délkou generování.</div>';
+    if (state.gallery.length === 0 && !state.pending) {
+      els.galleryContainer.innerHTML = '<div class="empty-state">Tady budou viset vaše obrázky. Zatím holá zeď.</div>';
       updateSessionStats();
       return;
     }
     const grid = document.createElement('div');
     grid.className = 'gallery-grid';
+    for (let i = 0; i < (state.pending?.count || 0); i++) {
+      const card = document.createElement('article');
+      card.className = 'result-card';
+      card.innerHTML = '<div class="pending-art"></div><div class="result-body"><span class="result-style" data-phase></span></div>';
+      grid.appendChild(card);
+    }
     state.gallery.forEach((item) => {
       const card = document.createElement('article');
       card.className = 'result-card';
-      const gpuSub = item.gpuSeconds != null ? `GPU: ${item.gpuSeconds.toFixed(1).replace('.', ',')} s` : 'celkový čas API';
       const isBatch = item.batchSize > 1;
+      const meta = [
+        `${item.width} × ${item.height}`,
+        `${fmtUsd(item.costUsd)} (~${fmtCzk(item.costUsd)})`,
+        fmtDuration(item.durationMs) + (isBatch ? ' za celou dávku' : ''),
+        `síla stylu ${item.loraScale}`,
+        item.mode === 'i2i' ? `překreslení ${item.strength}` : '',
+        item.seed != null ? `seed ${item.seed}` : ''
+      ].filter(Boolean).join(' · ');
       card.innerHTML = `
-        <div class="result-img-wrap">
-          <img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.prompt)}">
-          <span class="result-mode-badge">${item.mode === 'i2i' ? 'Podle fotky' : 'Z promptu'} · ${escapeHtml(item.styleName)}</span>
-          ${item.nsfw ? '<span class="result-nsfw-badge">Zablokováno filtrem obsahu fal.ai (černý obrázek, ale účtuje se)</span>' : ''}
-        </div>
+        <button type="button" class="result-img-wrap" aria-label="Zvětšit obrázek">
+          <img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.prompt)}" loading="lazy">
+          ${item.nsfw ? '<span class="result-nsfw-badge">Zablokoval filtr obsahu fal.ai. Obrázek je černý, ale účtuje se.</span>' : ''}
+        </button>
         <div class="result-body">
-          <div class="metrics-strip">
-            <div class="metric-cell">
-              <span class="metric-label">Cena obrázku</span>
-              <span class="metric-val">${fmtUsd(item.costUsd)}</span>
-              <span class="metric-sub">~${fmtCzk(item.costUsd)} (${item.billedMp} MP)</span>
-            </div>
-            <div class="metric-cell">
-              <span class="metric-label">${isBatch ? `Délka dávky (${item.batchSize} obr.)` : 'Délka generování'}</span>
-              <span class="metric-val">${fmtDuration(item.durationMs)}</span>
-              <span class="metric-sub">${gpuSub}</span>
-            </div>
-          </div>
-          <div class="result-prompt">${escapeHtml(item.prompt)}</div>
-          <div class="result-meta">
-            <span>${escapeHtml(item.width)}×${escapeHtml(item.height)} px</span>
-            <span>LoRA: ${item.loraScale}</span>
-            ${item.mode === 'i2i' ? `<span>Síla: ${item.strength}</span>` : ''}
-            ${item.seed != null ? `<span>${isBatch ? 'Seed dávky' : 'Seed'}: ${escapeHtml(item.seed)}</span>` : ''}
-          </div>
+          <div class="result-style">${escapeHtml(item.styleName)}</div>
+          <div class="result-prompt" title="${escapeHtml(item.prompt)}">${escapeHtml(item.prompt)}</div>
+          <div class="result-meta">${escapeHtml(meta)}</div>
           <div class="result-actions">
-            <button type="button" class="btn btn-secondary dl-btn" style="padding:6px 12px;font-size:13px;">Stáhnout</button>
+            <button type="button" class="btn btn-secondary dl-btn">Stáhnout</button>
             ${item.refUrl ? '<button type="button" class="btn btn-ghost cmp-btn">Porovnat s fotkou</button>' : ''}
-            ${item.seed != null ? `<button type="button" class="btn btn-ghost seed-btn" title="${isBatch ? `Jednotlivou variantu z dávky seed nezopakuje – nastaví se celá dávka ${item.batchSize} obrázků` : ''}">${isBatch ? 'Použít seed dávky' : 'Použít seed'}</button>` : ''}
+            ${item.seed != null ? `<button type="button" class="btn btn-ghost seed-btn" title="${isBatch ? `Seed platí pro celou dávku ${item.batchSize} obrázků` : 'Stejný seed a stejné zadání dají stejný obrázek'}">Použít seed</button>` : ''}
           </div>
         </div>`;
       const imgEl = card.querySelector('.result-img-wrap img');
-      card.querySelector('.result-img-wrap').addEventListener('click', () => {
+      const imgWrap = card.querySelector('.result-img-wrap');
+      imgWrap.addEventListener('click', () => {
         els.lightboxImg.src = imgEl.src;
+        els.lightboxImg.alt = item.prompt;
         els.lightbox.classList.add('open');
+        lightboxOpener = imgWrap;
+        els.lightboxClose.focus();
+      });
+      // Soubory na fal.ai nemusí vydržet věčně – starší položka galerie pak nemá co zobrazit
+      imgEl.addEventListener('error', () => {
+        imgWrap.classList.add('expired');
+        imgWrap.disabled = true;
+        imgWrap.textContent = 'Obrázek se nenačetl. Na fal.ai už možná není.';
       });
       card.querySelector('.dl-btn').addEventListener('click', async () => {
         try {
@@ -676,7 +732,14 @@
     els.galleryContainer.innerHTML = '';
     els.galleryContainer.appendChild(grid);
     updateSessionStats();
+    renderPendingPhase();
   }
+  function renderPendingPhase() {
+    if (!state.pending) return;
+    const text = `${state.pending.phase} ${fmtDuration(performance.now() - state.pending.startedAt)}`;
+    els.galleryContainer.querySelectorAll('[data-phase]').forEach((el) => { el.textContent = text; });
+  }
+  let lightboxOpener = null;
 
   /* Akce: trénink */
   async function addTrainFiles(fileList) {
@@ -983,7 +1046,8 @@
     els.refPhotoImg.src = url;
     els.refPhotoName.textContent = file.name;
     els.refPhotoDims.textContent = `${img.naturalWidth} × ${img.naturalHeight} px`;
-    els.refPhotoPreview.style.display = 'flex';
+    els.refPhotoPreview.hidden = false;
+    els.refDropzone.hidden = true;
     updateGenControls();
   }
   // Doplní klíčové slovo stylu, pokud v promptu chybí. Prázdný prompt (fotka bez popisu) dostane aspoň obecný základ.
@@ -1027,8 +1091,10 @@
     state.isGenerating = true;
     updateGenControls();
     const startedAt = performance.now();
-    let phase = 'Generuji';
-    const timer = setInterval(() => { els.genTimer.textContent = `${phase}: ${fmtDuration(performance.now() - startedAt)}`; }, 100);
+    state.pending = { count: numImages, startedAt, phase: 'Kreslím' };
+    const timer = setInterval(renderPendingPhase, 100);
+    renderGallery();
+    els.gallerySection.scrollIntoView();
 
     let refPreviewUrl = null;
     let prompt = userPrompt;
@@ -1058,10 +1124,10 @@
         // Bez popisu obsahu model nekreslí fotku, ale to, co se naučil z datasetu
         // (u stylu trénovaného jen na klíčové slovo je v něm „zapečený“ i obsah tréninkových obrázků)
         if (els.autoCaptionCheck.checked) {
-          phase = 'Popisuji fotku';
+          state.pending.phase = 'Popisuji fotku';
           const caption = await describePhoto(payload.image_url);
           prompt = userPrompt ? `${caption} ${userPrompt}` : caption;
-          phase = 'Generuji';
+          state.pending.phase = 'Kreslím';
         }
       }
 
@@ -1091,20 +1157,22 @@
           batchId, batchSize: images.length, variant: i + 1, nsfw: nsfwFlags[i] === true
         });
       });
-      renderGallery();
+      saveGallery();
       if (nsfwFlags.some(Boolean)) {
         showAlert(els.genAlert, 'Některé obrázky zablokoval filtr obsahu fal.ai – vrátil černý obrázek, který se přesto účtuje. Zkuste upravit prompt.', 'err');
       }
     } catch (err) {
       if (refPreviewUrl) URL.revokeObjectURL(refPreviewUrl);
       const msg = err?.name === 'TimeoutError'
-        ? `${phase === 'Generuji' ? 'Generování' : 'Popis fotky'} trvá příliš dlouho, čekání jsem ukončil. Zkuste to znovu později.`
+        ? `${state.pending.phase === 'Kreslím' ? 'Generování' : 'Popis fotky'} trvá příliš dlouho, čekání jsem ukončil. Zkuste to znovu později.`
         : err.message;
       showAlert(els.genAlert, `Generování se nezdařilo: ${msg}`, 'err');
+      els.genAlert.scrollIntoView({ block: 'center' });
     } finally {
       clearInterval(timer);
-      els.genTimer.textContent = '';
+      state.pending = null;
       state.isGenerating = false;
+      renderGallery();
       updateGenControls();
     }
   }
@@ -1128,6 +1196,9 @@
     state.rememberKey = els.rememberKeyCheck.checked;
     persistApiKey();
     renderApiStatus();
+    updateSessionStats();
+    // S platným klíčem krok 1 sbalit, ať nepřekáží
+    els.keySection.open = !state.apiKey;
     resumePendingTraining();
   }
   els.saveKeyBtn.addEventListener('click', applyApiKey);
@@ -1143,6 +1214,7 @@
     state.rememberKey = false;
     persistApiKey();
     renderApiStatus();
+    renderSteps();
   });
   els.cancelTrainBtn.addEventListener('click', cancelTraining);
   // Během přípravy a nahrávání datasetu ještě není co obnovit, a generování se neobnovuje vůbec –
@@ -1229,15 +1301,15 @@
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.tab-btn').forEach((b) => {
-        b.classList.toggle('active', b === btn);
-        b.setAttribute('aria-selected', String(b === btn));
+        b.setAttribute('aria-pressed', String(b === btn));
       });
       state.genMode = btn.dataset.mode;
       const isI2I = state.genMode === 'i2i';
-      els.i2iSection.style.display = isI2I ? 'block' : 'none';
-      els.i2iStrengthWrap.style.display = isI2I ? 'block' : 'none';
-      els.resolutionField.style.display = isI2I ? 'none' : 'flex';
-      els.promptLabel.textContent = isI2I ? 'Doplňující prompt (volitelné — např. úprava scény)' : 'Textový prompt (doporučeno anglicky)';
+      els.i2iSection.hidden = !isI2I;
+      els.i2iStrengthWrap.hidden = !isI2I;
+      els.ideaRow.hidden = isI2I;
+      els.resolutionField.hidden = isI2I;
+      els.promptLabel.textContent = isI2I ? 'Co na scéně změnit (nepovinné, nejlíp anglicky)' : 'Co má být na obrázku (nejlíp anglicky)';
       els.promptInput.placeholder = isI2I
         ? 'např. at golden hour, soft light'
         : 'např. A quiet Prague street in autumn rain, warm streetlamps reflecting on cobblestones';
@@ -1255,7 +1327,8 @@
   els.clearRefBtn.addEventListener('click', () => {
     if (state.refPhoto?.url) URL.revokeObjectURL(state.refPhoto.url);
     state.refPhoto = null;
-    els.refPhotoPreview.style.display = 'none';
+    els.refPhotoPreview.hidden = true;
+    els.refDropzone.hidden = false;
     updateGenControls();
   });
   els.refMaxMp.addEventListener('change', updateGenControls);
@@ -1265,9 +1338,40 @@
   els.strengthRange.addEventListener('input', () => { els.strengthVal.textContent = parseFloat(els.strengthRange.value).toFixed(2); });
   els.loraScaleRange.addEventListener('input', () => { els.loraScaleVal.textContent = parseFloat(els.loraScaleRange.value).toFixed(2); });
   els.generateBtn.addEventListener('click', runGeneration);
+
+  /* Nápady na prompt: český popisek, anglický text pro model */
+  const PROMPT_IDEAS = [
+    ['Praha v dešti', 'A quiet Prague street in autumn rain, warm streetlamps reflecting on cobblestones'],
+    ['Babička na motorce', 'An elderly woman riding a motorcycle through a village, scarf flying in the wind, chickens running away'],
+    ['Kosmonaut v hospodě', 'An astronaut in a full spacesuit sitting alone in a small pub, a glass of beer on the table'],
+    ['Liška s novinami', 'A fox in a coat reading a newspaper on a park bench, early morning fog']
+  ];
+  const SURPRISE = {
+    who: ['A tired violinist', 'Two old friends', 'A giant snail', 'A lighthouse keeper', 'A cat in a raincoat', 'A robot with a watering can', 'A bear on a bicycle', 'A ballet dancer'],
+    where: ['on a rooftop above the city', 'in a night tram', 'in an overgrown greenhouse', 'at a flea market', 'in an empty swimming pool', 'on a frozen lake', 'in a library full of plants', 'at a small railway station'],
+    when: ['at sunrise', 'just before a storm', 'under a full moon', 'on a lazy Sunday afternoon', 'in heavy snowfall', 'in soft morning fog']
+  };
+  function setPrompt(text) {
+    els.promptInput.value = text;
+    updateGenControls();
+  }
+  PROMPT_IDEAS.forEach(([label, prompt]) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'chip';
+    chip.textContent = label;
+    chip.addEventListener('click', () => setPrompt(prompt));
+    els.ideaRow.appendChild(chip);
+  });
+  els.surpriseBtn.addEventListener('click', () => {
+    const pick = (list) => list[Math.floor(Math.random() * list.length)];
+    setPrompt(`${pick(SURPRISE.who)} ${pick(SURPRISE.where)}, ${pick(SURPRISE.when)}`);
+  });
   els.clearGalleryBtn.addEventListener('click', () => {
+    if (!confirm('Vyčistit celou galerii? Obrázky, které jste si nestáhli, už se nevrátí.')) return;
     state.gallery.forEach((g) => { if (g.refUrl) URL.revokeObjectURL(g.refUrl); });
     state.gallery = [];
+    saveGallery();
     renderGallery();
   });
 
@@ -1280,10 +1384,15 @@
     });
   });
 
-  const closeLb = () => { els.lightbox.classList.remove('open'); els.lightboxImg.src = ''; };
+  const closeLb = () => { els.lightbox.classList.remove('open'); els.lightboxImg.removeAttribute('src'); lightboxOpener?.focus({ preventScroll: true }); lightboxOpener = null; };
   els.lightboxClose.addEventListener('click', closeLb);
   els.lightbox.addEventListener('click', (e) => { if (e.target === els.lightbox) closeLb(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLb(); });
+  document.addEventListener('keydown', (e) => { 
+    if (!els.lightbox.classList.contains('open')) return;
+    if (e.key === 'Escape') closeLb();
+    // Jediný ovládací prvek je tlačítko Zavřít, fokus nemá kam utéct
+    if (e.key === 'Tab') e.preventDefault();
+  });
 
   // Knihovnu může změnit i jiná otevřená karta. Bez načtení by ji tahle při příštím uložení přepsala starou verzí.
   window.addEventListener('storage', (e) => {
@@ -1295,6 +1404,7 @@
   renderApiStatus();
   renderDataset();
   renderStyles();
-  updateSessionStats();
+  renderGallery();
+  els.keySection.open = !state.apiKey;
   resumePendingTraining();
 })();

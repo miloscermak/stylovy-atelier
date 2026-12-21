@@ -3,164 +3,294 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Stylový ateliér — Trénink výtvarného stylu &amp; generování (FLUX LoRA)</title>
+<title>Stylový ateliér – naučte AI svůj výtvarný styl</title>
+<meta name="description" content="Nahrajte 10 až 50 obrázků v jednom stylu a nechte AI kreslit další stejnou rukou. Běží v prohlížeči s vaším vlastním klíčem k fal.ai.">
+<meta name="theme-color" content="#23277F">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <header>
   <div class="header-inner">
-    <div class="brand">
-      <h1>Stylový ateliér</h1>
-      <span class="brand-sub">FLUX.1 LoRA · fal.ai API</span>
-    </div>
-    <div class="header-meta">
-      <span id="headerApiStatus" class="api-status missing">API klíč nenastaven</span>
-      <span class="stat-pill">Relace: <strong id="sessionSpend">$0.000</strong> (<span id="sessionSpendCzk">0,00 Kč</span>)</span>
-      <span class="stat-pill">Obrázků: <strong id="sessionCount">0</strong></span>
+    <a class="brand" href="#top">Stylový ateliér</a>
+    <nav class="steps" aria-label="Postup">
+      <a href="#keySection" id="stepKey"><span class="step-num">1</span>Klíč</a>
+      <a href="#trainSection" id="stepStyle"><span class="step-num">2</span>Styl</a>
+      <a href="#genSection" id="stepImage"><span class="step-num">3</span>Obrázek</a>
+    </nav>
+    <div class="header-stats" title="Odhad podle ceníku fal.ai od otevření stránky, bez drobných za popisování obrázků">
+      Útrata <strong id="sessionSpend">$0.000</strong> <span id="sessionSpendCzk">0,00 Kč</span>
+      · obrázků <strong id="sessionCount">0</strong>
     </div>
   </div>
 </header>
 
-<main>
-  <!-- NASTAVENÍ API -->
-  <section class="card">
-    <div class="section-head">
-      <div><h2><span class="step-tag">Nastavení</span>Připojení k fal.ai API</h2></div>
-      <span class="section-note">Používáte vlastní klíč. Posílá se jen přímo na fal.ai – není v kódu ani na žádném serveru.</span>
+<!-- ÚVOD: ukázka kreslená v prohlížeči, bez API a zdarma -->
+<section class="hero" id="top">
+  <div class="hero-inner">
+    <div class="hero-text">
+      <h1>Naučte AI kreslit vaší rukou</h1>
+      <p>Nahrajte 10 až 50 obrázků v jednom stylu. Za pár minut a zhruba dva dolary máte model, který stejnou rukou nakreslí cokoli dalšího. Třeba kocoura.</p>
+      <a class="btn btn-hero" href="#keySection" id="heroCta">Začít s vlastním stylem</a>
     </div>
+
+    <figure class="demo" id="demo">
+      <svg id="demoSvg" class="demo-svg" viewBox="0 0 480 340" role="img" aria-label="Ukázka: stejný motiv nakreslený různými styly" data-style="lino">
+        <!-- Styly ukázky jsou tady, protože odkazy url(#…) na vzorky a filtry fungují spolehlivě jen v dokumentu -->
+        <style>
+          #demoSvg .art { stroke-linejoin: round; stroke-linecap: round; }
+          #demoSvg .ln { fill: none; }
+
+          #demoSvg[data-style="lino"] .art { filter: url(#fRough); }
+          #demoSvg[data-style="lino"] .bg { fill: #17182B; }
+          #demoSvg[data-style="lino"] .far { fill: url(#pCut); }
+          #demoSvg[data-style="lino"] .mid { fill: #F6F4EE; stroke: #17182B; stroke-width: 3; }
+          #demoSvg[data-style="lino"] .near { fill: #17182B; stroke: #F6F4EE; stroke-width: 3; }
+          #demoSvg[data-style="lino"] .glow { fill: #E8472B; }
+          #demoSvg[data-style="lino"] .ln { stroke: #F6F4EE; stroke-width: 4; }
+
+          #demoSvg[data-style="aqua"] .paper { fill: #FBFAF6; }
+          #demoSvg[data-style="aqua"] .art { filter: url(#fWater); }
+          #demoSvg[data-style="aqua"] .bg { fill: #A9CFE0; opacity: .6; }
+          #demoSvg[data-style="aqua"] .far { fill: #7C8FC4; opacity: .55; }
+          #demoSvg[data-style="aqua"] .mid { fill: #D98A6A; opacity: .72; }
+          #demoSvg[data-style="aqua"] .near { fill: #34507A; opacity: .82; }
+          #demoSvg[data-style="aqua"] .glow { fill: #F5C24B; opacity: .9; }
+          #demoSvg[data-style="aqua"] .ln { stroke: #34507A; stroke-width: 5; opacity: .45; }
+
+          #demoSvg[data-style="pencil"] .art { filter: url(#fPencil); }
+          #demoSvg[data-style="pencil"] .paper { fill: #F7F7F5; }
+          #demoSvg[data-style="pencil"] .bg { fill: none; }
+          #demoSvg[data-style="pencil"] .far { fill: url(#pHatchLight); stroke: #6B6D75; stroke-width: 1.5; }
+          #demoSvg[data-style="pencil"] .mid { fill: #F7F7F5; stroke: #3B3D45; stroke-width: 2; }
+          #demoSvg[data-style="pencil"] .near { fill: url(#pHatch); stroke: #2B2D34; stroke-width: 2.5; }
+          #demoSvg[data-style="pencil"] .glow { fill: #F7F7F5; stroke: #3B3D45; stroke-width: 1.5; }
+          #demoSvg[data-style="pencil"] .ln { stroke: #3B3D45; stroke-width: 1.8; }
+
+          #demoSvg[data-style="riso"] .paper { fill: #FFF9E8; }
+          #demoSvg[data-style="riso"] .bg { fill: url(#pDotsPink); }
+          #demoSvg[data-style="riso"] .far { fill: #FF6F91; }
+          #demoSvg[data-style="riso"] .mid { fill: #FFC93C; }
+          #demoSvg[data-style="riso"] .near { fill: #1F3FB5; mix-blend-mode: multiply; }
+          #demoSvg[data-style="riso"] .glow { fill: #FFF9E8; stroke: #FF6F91; stroke-width: 5; }
+          #demoSvg[data-style="riso"] .ln { stroke: #1F3FB5; stroke-width: 5; }
+        </style>
+        <defs>
+          <filter id="fRough" x="0" y="0" width="100%" height="100%">
+            <feTurbulence type="fractalNoise" baseFrequency=".06" numOctaves="2" seed="4"/>
+            <feDisplacementMap in="SourceGraphic" scale="6"/>
+          </filter>
+          <filter id="fWater" x="0" y="0" width="100%" height="100%">
+            <feTurbulence type="fractalNoise" baseFrequency=".018" numOctaves="4" seed="8" result="n"/>
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="20" result="d"/>
+            <feGaussianBlur in="d" stdDeviation=".9" result="b"/>
+            <feColorMatrix in="n" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 1.5 0 0 -.42" result="w"/>
+            <feComposite in="w" in2="b" operator="in" result="bloom"/>
+            <feMerge><feMergeNode in="b"/><feMergeNode in="bloom"/></feMerge>
+          </filter>
+          <filter id="fPencil" x="0" y="0" width="100%" height="100%">
+            <feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="3" seed="2"/>
+            <feDisplacementMap in="SourceGraphic" scale="7"/>
+          </filter>
+          <pattern id="pCut" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(12)">
+            <rect width="9" height="9" fill="#17182B"/><path d="M0 4H9" stroke="#F6F4EE" stroke-width="2.4"/>
+          </pattern>
+          <pattern id="pHatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(38)">
+            <rect width="5" height="5" fill="#C9CACE"/><path d="M0 2H5" stroke="#2B2D34" stroke-width="2.2"/>
+          </pattern>
+          <pattern id="pHatchLight" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-42)">
+            <rect width="7" height="7" fill="#F7F7F5"/><path d="M0 3H7" stroke="#9A9CA4" stroke-width="1"/>
+          </pattern>
+          <pattern id="pDotsPink" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+            <circle cx="5" cy="5" r="2.6" fill="#FF9FB4"/>
+          </pattern>
+        </defs>
+
+        <rect class="paper" width="480" height="340" fill="#F6F4EE"/>
+
+        <g class="art" data-motif="cat">
+          <rect class="bg" width="480" height="340"/>
+          <circle class="glow" cx="338" cy="104" r="62"/>
+          <path class="far" d="M0 214 L58 158 L112 208 L112 180 L178 180 L178 204 L236 150 L300 206 L352 176 L410 216 L480 170 V340 H0Z"/>
+          <path class="mid" d="M42 250 H132 V340 H42Z M30 250 L87 206 L144 250Z"/>
+          <path class="glow" d="M62 270 H82 V298 H62Z M94 270 H114 V298 H94Z"/>
+          <path class="near" d="M150 340 L218 262 H480 V340Z"/>
+          <path class="near" d="M400 262 V206 H446 V262Z"/>
+          <path class="near" d="M286 264 C270 226 286 196 306 178 C300 160 300 142 305 126 L320 140 H338 L353 126 C359 146 358 162 350 178 C366 198 372 236 364 264Z"/>
+          <path class="near" d="M360 256 C398 262 398 214 378 206 C370 203 372 190 384 194 C414 206 414 276 358 266Z"/>
+          <path class="glow" d="M313 152 L324 156 L314 161Z M345 152 L334 156 L344 161Z"/>
+        </g>
+
+        <g class="art" data-motif="city" hidden>
+          <rect class="bg" width="480" height="340"/>
+          <circle class="glow" cx="112" cy="92" r="42"/>
+          <path class="far" d="M0 206 L60 184 L150 172 H226 V122 L236 84 L246 122 V104 L260 50 L274 104 V122 L286 78 L298 122 V160 H398 L480 190 V240 H0Z"/>
+          <path class="mid" d="M44 236 V170 H36 L62 112 L88 170 H80 V236Z"/>
+          <path class="near" d="M0 224 H480 V286 H446 A33 33 0 0 0 380 286 H350 A33 33 0 0 0 284 286 H254 A33 33 0 0 0 188 286 H158 A33 33 0 0 0 92 286 H62 A33 33 0 0 0 0 286Z"/>
+          <path class="near" d="M122 224 v-22 h8 v22z M218 224 v-24 h8 v24z M314 224 v-22 h8 v22z M410 224 v-24 h8 v24z"/>
+          <path class="glow" d="M55 184 h14 v20 h-14z"/>
+          <path class="ln" d="M24 304 H138 M190 312 H330 M372 302 H456 M80 326 H210 M280 330 H408"/>
+        </g>
+
+        <g class="art" data-motif="coffee" hidden>
+          <rect class="bg" width="480" height="340"/>
+          <path class="far" d="M40 28 H190 V196 H40Z"/>
+          <circle class="glow" cx="118" cy="98" r="34"/>
+          <path class="ln" d="M115 28 V196 M40 112 H190"/>
+          <path class="near" d="M0 248 H480 V340 H0Z"/>
+          <ellipse class="mid" cx="292" cy="270" rx="126" ry="22"/>
+          <path class="mid" d="M376 164 C444 148 440 232 362 226 L366 208 C412 212 412 170 374 182Z"/>
+          <path class="mid" d="M204 142 H384 C384 212 364 262 324 266 H264 C224 262 204 212 204 142Z"/>
+          <ellipse class="near" cx="294" cy="143" rx="90" ry="17"/>
+          <path class="ln" d="M258 112 C240 90 276 78 258 50 M296 112 C278 86 316 70 298 38 M334 112 C316 90 352 78 334 50"/>
+        </g>
+      </svg>
+      <figcaption>
+        <div class="demo-row" role="group" aria-label="Motiv">
+          <span>Motiv</span>
+          <button type="button" data-set-motif="cat" aria-pressed="true">Kocour</button>
+          <button type="button" data-set-motif="city" aria-pressed="false">Praha</button>
+          <button type="button" data-set-motif="coffee" aria-pressed="false">Káva</button>
+        </div>
+        <div class="demo-row" role="group" aria-label="Styl">
+          <span>Styl</span>
+          <button type="button" data-set-style="lino" aria-pressed="true">Linoryt</button>
+          <button type="button" data-set-style="aqua" aria-pressed="false">Akvarel</button>
+          <button type="button" data-set-style="pencil" aria-pressed="false">Tužka</button>
+          <button type="button" data-set-style="riso" aria-pressed="false">Risografie</button>
+        </div>
+        <p>Motiv zůstává, mění se ruka. Přesně tohle se model učí z vašich obrázků. (Ukázku kreslí prohlížeč, ne AI.)</p>
+      </figcaption>
+    </figure>
+  </div>
+</section>
+
+<main>
+  <!-- 1. KLÍČ -->
+  <details class="card key-card" id="keySection" open>
+    <summary class="key-summary">
+      <h2><span class="step-num">1</span>Připojte svůj klíč k fal.ai</h2>
+      <span id="headerApiStatus" class="api-status missing">Klíč zatím chybí</span>
+    </summary>
+    <p class="lead">Obrázky počítá služba fal.ai a platíte ji přímo vy, podle spotřeby. Klíč posílá prohlížeč jen jí, na našem serveru nikdy není.</p>
     <div class="api-bar">
       <div class="field api-key-wrap">
         <label for="apiKeyInput">
-          <span>Váš fal.ai API klíč (FAL_KEY)</span>
-          <a href="https://fal.ai/dashboard/keys" target="_blank" rel="noopener" style="color:var(--accent);font-weight:500;text-decoration:none;">Získat klíč ↗</a>
+          <span>API klíč</span>
+          <a href="https://fal.ai/dashboard/keys" target="_blank" rel="noopener">Získat klíč ↗</a>
         </label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <input type="password" id="apiKeyInput" placeholder="např. 1a2b3c4d-...:9e8f7a6b..." autocomplete="off" spellcheck="false" style="flex:1 1 240px;width:auto;">
-
-          <button type="button" class="btn btn-secondary" id="toggleKeyBtn" style="white-space:nowrap;">Zobrazit</button>
-          <button type="button" class="btn btn-primary" id="saveKeyBtn" style="white-space:nowrap;">Použít</button>
-          <button type="button" class="btn btn-ghost" id="forgetKeyBtn" style="white-space:nowrap;">Zapomenout</button>
+        <div class="input-row">
+          <input type="password" id="apiKeyInput" placeholder="1a2b3c4d-…:9e8f7a6b…" autocomplete="off" spellcheck="false">
+          <button type="button" class="btn btn-secondary" id="toggleKeyBtn">Zobrazit</button>
+          <button type="button" class="btn btn-primary" id="saveKeyBtn">Použít</button>
+          <button type="button" class="btn btn-ghost" id="forgetKeyBtn">Zapomenout</button>
         </div>
-        <label class="check-row" style="margin:6px 0 0;justify-content:flex-start;font-weight:400;">
-          <input type="checkbox" id="rememberKeyCheck">
-          <span>Zapamatovat v tomto prohlížeči (ne na sdíleném počítači). Jinak klíč zmizí se zavřením karty.</span>
-        </label>
-        <div class="small-muted">Tip: na fal.ai si u klíče nastavte limit útraty.</div>
       </div>
       <div class="field api-rate-wrap">
-        <label for="czkRateInput">Kurz USD → Kč</label>
+        <label for="czkRateInput">Kurz dolaru v Kč</label>
         <input type="number" id="czkRateInput" step="0.1" min="1" value="23.5">
       </div>
     </div>
-  </section>
+    <label class="check-row">
+      <input type="checkbox" id="rememberKeyCheck">
+      <span>Zapamatovat v tomto prohlížeči (ne na sdíleném počítači). Jinak klíč zmizí se zavřením karty.</span>
+    </label>
+    <p class="small-muted">Tip: na fal.ai si u klíče nastavte limit útraty.</p>
+  </details>
 
-  <!-- KROK 1: TRÉNINK STYLU -->
-  <section class="card">
+  <!-- 2. STYL -->
+  <section class="card" id="trainSection">
     <div class="section-head">
-      <div><h2><span class="step-tag">Krok 1</span>Naučit se výtvarný styl</h2></div>
-      <span class="section-note">Endpoint <span class="mono">fal-ai/flux-lora-fast-training</span> · $2 za 1 000 kroků</span>
+      <h2><span class="step-num">2</span>Naučte model styl</h2>
+      <span class="section-note">$2 za 1 000 kroků tréninku</span>
     </div>
 
-    <div id="trainAlert" class="alert"></div>
+    <div id="trainAlert" class="alert" role="status"></div>
 
     <div class="grid-2">
       <div>
         <div class="dropzone" id="trainDropzone" role="button" tabindex="0">
-          <div class="dropzone-title">Přetáhněte sem 10 až 50 obrázků v jednom výtvarném stylu</div>
-          <div class="dropzone-sub">nebo klikněte pro výběr souborů (JPG, PNG, WebP · ideálně bez vodoznaků)</div>
+          <div class="dropzone-title">Přetáhněte sem 10 až 50 obrázků od jedné ruky</div>
+          <div class="dropzone-sub">nebo klikněte a vyberte je (JPG, PNG, WebP). Nejlíp fungují různé motivy v jednom stylu, bez vodoznaků.</div>
           <input type="file" id="trainFileInput" accept="image/jpeg,image/png,image/webp" multiple hidden>
         </div>
 
         <div class="dataset-bar">
-          <span id="datasetCountBadge" class="count-badge">0 / 10–50 obrázků</span>
+          <div class="dataset-progress"><i id="datasetProgress"></i></div>
+          <span id="datasetCountBadge" class="count-badge">0 z 10</span>
           <button type="button" class="btn btn-ghost" id="clearDatasetBtn" disabled>Vymazat výběr</button>
         </div>
 
         <div id="trainThumbGrid" class="thumb-grid"></div>
 
-        <div class="form-row" style="margin-top:16px;">
-          <div class="field">
-            <label for="styleNameInput">Název stylu</label>
-            <input type="text" id="styleNameInput" placeholder="např. Akvarelový deník">
-          </div>
-          <div class="field">
-            <label for="triggerWordInput">
-              <span>Klíčové slovo (trigger)</span>
-              <span class="hint">bez diakritiky</span>
-            </label>
-            <input type="text" id="triggerWordInput" placeholder="např. STYL_AKVAREL">
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="field">
-            <label for="trainStepsSelect">
-              <span>Počet kroků tréninku</span>
-              <span class="hint">doporučeno 1 000</span>
-            </label>
-            <select id="trainStepsSelect">
-              <option value="500">500 kroků — rychlý test ($1.00)</option>
-              <option value="1000" selected>1 000 kroků — vyvážený styl ($2.00)</option>
-              <option value="1500">1 500 kroků — detailnější styl ($3.00)</option>
-              <option value="2000">2 000 kroků — hrozí přeučení ($4.00)</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="datasetMaxSide">
-              <span>Optimalizace před uploadem</span>
-              <span class="hint">šetrný ZIP</span>
-            </label>
-            <select id="datasetMaxSide">
-              <option value="1024" selected>Max 1024 px (doporučeno)</option>
-              <option value="1536">Max 1536 px (vyšší detail)</option>
-              <option value="0">Původní rozlišení</option>
-            </select>
-          </div>
+        <div class="field">
+          <label for="styleNameInput">Jak se styl jmenuje</label>
+          <input type="text" id="styleNameInput" placeholder="např. Akvarelový deník">
         </div>
 
         <label class="check-row">
           <input type="checkbox" id="trainCaptionCheck" checked>
-          <span>Automaticky popsat obsah obrázků (doporučeno – model se pak naučí jen techniku, ne to, co je na obrázcích; pár centů navíc)</span>
+          <span>Nechat AI popsat, co na obrázcích je. Model se pak naučí jen techniku, ne motivy. Stojí to pár centů navíc a vyplatí se to.</span>
         </label>
 
-        <div class="estimate-box">
-          <div>
-            <div class="estimate-label">Odhadovaná cena a doba tréninku</div>
-            <div class="small-muted">Obrázky se v prohlížeči sbalí do ZIPu a odešlou přímo na fal.ai.</div>
+        <details>
+          <summary>Podrobné nastavení tréninku</summary>
+          <div class="field">
+            <label for="triggerWordInput">
+              <span>Klíčové slovo stylu (trigger)</span>
+              <span class="hint">doplní se samo</span>
+            </label>
+            <input type="text" id="triggerWordInput" placeholder="např. STYL_AKVAREL">
           </div>
-          <div style="text-align:right;">
-            <div class="estimate-val" id="trainCostEstimate">$2.00 (~47 Kč)</div>
-            <div class="small-muted mono">cca 2–5 min</div>
+          <div class="form-row">
+            <div class="field">
+              <label for="trainStepsSelect">Počet kroků</label>
+              <select id="trainStepsSelect">
+                <option value="500">500 – rychlý test ($1.00)</option>
+                <option value="1000" selected>1 000 – doporučeno ($2.00)</option>
+                <option value="1500">1 500 – víc detailů ($3.00)</option>
+                <option value="2000">2 000 – hrozí přeučení ($4.00)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="datasetMaxSide">Zmenšení před odesláním</label>
+              <select id="datasetMaxSide">
+                <option value="1024" selected>na 1 024 px (doporučeno)</option>
+                <option value="1536">na 1 536 px (víc detailů)</option>
+                <option value="0">nezmenšovat</option>
+              </select>
+            </div>
           </div>
-        </div>
+        </details>
 
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-          <button type="button" class="btn btn-primary" id="startTrainBtn" disabled>Natrénovat styl přes API</button>
+        <div class="action-bar">
+          <button type="button" class="btn btn-primary btn-big" id="startTrainBtn" disabled>Natrénovat styl</button>
           <button type="button" class="btn btn-danger" id="cancelTrainBtn" hidden>Zrušit trénink</button>
-          <span id="trainTimer" class="mono small-muted"></span>
+          <div class="action-price">
+            <strong id="trainCostEstimate">$2.00 (~47 Kč)</strong>
+            <span class="small-muted">obvykle pár minut</span>
+          </div>
         </div>
-
+        <p id="trainMissing" class="missing-note"></p>
+        <p id="trainTimer" class="timer"></p>
         <div id="trainLogPanel" class="log-panel"></div>
       </div>
 
-      <div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <strong style="font-size:14.5px;">Knihovna naučených stylů</strong>
-          <div style="display:flex;gap:6px;">
+      <div class="library">
+        <div class="library-head">
+          <h3>Vaše styly</h3>
+          <div>
             <button type="button" class="btn btn-ghost" id="exportStylesBtn" title="Stáhnout zálohu stylů jako JSON">Export</button>
             <button type="button" class="btn btn-ghost" id="importStylesBtn" title="Načíst zálohu stylů z JSON">Import</button>
-            <input type="file" id="importStylesInput" accept="application/json" hidden>
+            <input type="file" id="importStylesInput" accept="application/json,.json" hidden>
           </div>
         </div>
-        <p class="small-muted" style="margin:4px 0 12px;">
-          Natrénovaný styl (<span class="mono">.safetensors</span>) zůstává uložený a můžete ho používat opakovaně bez dalšího trénování.
-        </p>
-
         <div id="styleList" class="style-list"></div>
+        <p class="small-muted">Hotový styl používáte pořád dokola, trénuje se jen jednou. Seznam je uložený v tomto prohlížeči, tak si ho občas zazálohujte Exportem.</p>
 
-        <details style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
-          <summary>+ Přidat existující LoRA URL ručně</summary>
+        <details>
+          <summary>Přidat styl, který už máte (LoRA)</summary>
           <div class="field">
             <label for="manualStyleName">Název stylu</label>
             <input type="text" id="manualStyleName" placeholder="Můj dříve natrénovaný styl">
@@ -168,57 +298,52 @@
           <div class="field">
             <label for="manualStyleTrigger">
               <span>Klíčové slovo (trigger)</span>
-              <span class="hint">přesně jak bylo při tréninku · nepovinné</span>
+              <span class="hint">nepovinné</span>
             </label>
-            <input type="text" id="manualStyleTrigger" placeholder="STYL_UKAZKA">
+            <input type="text" id="manualStyleTrigger" placeholder="přesně jako při tréninku">
           </div>
           <div class="field">
-            <label for="manualStyleUrl">URL souboru .safetensors</label>
-            <input type="text" id="manualStyleUrl" placeholder="https://v3.fal.media/files/.../pytorch_lora_weights.safetensors">
+            <label for="manualStyleUrl">Adresa souboru .safetensors</label>
+            <input type="text" id="manualStyleUrl" placeholder="https://…/pytorch_lora_weights.safetensors">
           </div>
-          <button type="button" class="btn btn-secondary" id="addManualStyleBtn">Uložit do knihovny</button>
+          <button type="button" class="btn btn-secondary" id="addManualStyleBtn">Přidat styl</button>
         </details>
       </div>
     </div>
   </section>
 
-  <!-- KROK 2: GENEROVÁNÍ -->
-  <section class="card">
+  <!-- 3. OBRÁZEK -->
+  <section class="card" id="genSection">
     <div class="section-head">
-      <div><h2><span class="step-tag">Krok 2</span>Vygenerovat nový obrázek v naučeném stylu</h2></div>
-      <span class="section-note">Endpointy <span class="mono">fal-ai/flux-lora</span> a <span class="mono">fal-ai/flux-lora/image-to-image</span> · $0.035 / MP</span>
+      <h2><span class="step-num">3</span>Nakreslete něco nového</h2>
+      <span class="section-note">$0.035 za obrázek do 1 megapixelu</span>
     </div>
 
-    <div id="genAlert" class="alert"></div>
-
-    <div class="field" style="max-width:460px;">
-      <label for="activeStyleSelect">Aktivní výtvarný styl</label>
-      <select id="activeStyleSelect"></select>
-    </div>
-
-    <div class="tabs" role="tablist">
-      <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-mode="t2i">Podle textového promptu</button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-mode="i2i">Podle nahrané fotky</button>
-    </div>
+    <div id="genAlert" class="alert" role="status"></div>
 
     <div class="grid-2">
       <div>
-        <div id="i2iSection" style="display:none;margin-bottom:14px;">
-          <div class="dropzone" id="refDropzone" role="button" tabindex="0" style="padding:18px;">
-            <div class="dropzone-title">Nahrajte předlohovou fotografii</div>
-            <div class="dropzone-sub">Aplikace přenese naučený styl na tuto fotku (JPG, PNG, WebP)</div>
+        <div class="tabs" role="group" aria-label="Z čeho kreslit">
+          <button type="button" class="tab-btn" aria-pressed="true" data-mode="t2i">Podle popisu</button>
+          <button type="button" class="tab-btn" aria-pressed="false" data-mode="i2i">Podle fotky</button>
+        </div>
+
+        <div id="i2iSection" hidden>
+          <div class="dropzone dropzone-small" id="refDropzone" role="button" tabindex="0">
+            <div class="dropzone-title">Nahrajte fotku, kterou chcete překreslit</div>
+            <div class="dropzone-sub">JPG, PNG nebo WebP</div>
             <input type="file" id="refFileInput" accept="image/jpeg,image/png,image/webp" hidden>
           </div>
-          <div id="refPhotoPreview" class="ref-photo-box" style="display:none;">
+          <div id="refPhotoPreview" class="ref-photo-box" hidden>
             <img id="refPhotoImg" alt="Náhled fotky">
-            <div style="flex:1;min-width:0;">
-              <div id="refPhotoName" style="font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
-              <div id="refPhotoDims" class="mono small-muted"></div>
-              <label class="check-row" style="margin:6px 0 0;">
-                <span>Velikost výsledku:</span>
-                <select id="refMaxMp" style="width:auto;padding:4px 8px;font-size:13px;">
-                  <option value="1" selected>≤ 1 MP · $0.035</option>
-                  <option value="2">≤ 2 MP · $0.070</option>
+            <div class="ref-photo-info">
+              <div id="refPhotoName" class="ref-photo-name"></div>
+              <div id="refPhotoDims" class="small-muted"></div>
+              <label class="ref-photo-size">
+                <span>Výsledek</span>
+                <select id="refMaxMp">
+                  <option value="1" selected>do 1 MP ($0.035)</option>
+                  <option value="2">do 2 MP ($0.070)</option>
                 </select>
               </label>
             </div>
@@ -228,43 +353,47 @@
 
         <div class="field">
           <label for="promptInput">
-            <span id="promptLabel">Textový prompt (doporučeno anglicky)</span>
+            <span id="promptLabel">Co má být na obrázku (nejlíp anglicky)</span>
             <span class="hint" id="triggerHint"></span>
           </label>
           <textarea id="promptInput" placeholder="např. A quiet Prague street in autumn rain, warm streetlamps reflecting on cobblestones"></textarea>
         </div>
 
-        <label class="check-row">
-          <input type="checkbox" id="autoTriggerCheck" checked>
-          <span>Automaticky doplnit klíčové slovo stylu do promptu, pokud v něm chybí</span>
-        </label>
+        <div id="ideaRow" class="idea-row">
+          <button type="button" class="chip chip-dice" id="surpriseBtn">Překvapte mě</button>
+        </div>
 
-        <div id="i2iStrengthWrap" style="display:none;">
+        <div id="i2iStrengthWrap" hidden>
           <label class="check-row">
             <input type="checkbox" id="autoCaptionCheck" checked>
-            <span>Automaticky popsat, co je na fotce (doporučeno – jinak model kreslí obsah tréninkových obrázků)</span>
+            <span>Nechat AI popsat, co na fotce je. Bez toho model kreslí spíš to, co viděl při tréninku.</span>
           </label>
           <div class="field">
             <label for="strengthRange">
-              <span>Síla přeměny fotky (strength)</span>
-              <span class="hint"><span id="strengthVal">0.70</span> · 0.25 věrné fotce ↔ 0.95 volné</span>
+              <span>Jak moc fotku překreslit</span>
+              <span class="hint" id="strengthVal">0.70</span>
             </label>
             <input type="range" id="strengthRange" min="0.25" max="0.95" step="0.01" value="0.7">
-            <div class="small-muted">Když výsledek nepřipomíná fotku, snižte sílu přeměny nebo sílu stylu.</div>
+            <div class="range-ends"><span>věrně podle fotky</span><span>volně</span></div>
           </div>
         </div>
       </div>
 
       <div>
+        <div class="field">
+          <label for="activeStyleSelect">Styl</label>
+          <select id="activeStyleSelect"></select>
+        </div>
+
         <div class="form-row">
           <div class="field" id="resolutionField">
-            <label for="sizeSelect">Formát a rozlišení</label>
+            <label for="sizeSelect">Formát</label>
             <select id="sizeSelect">
-              <option value="992x992" selected>1:1 — 992 × 992 (1,0 MP · $0.035)</option>
-              <option value="1152x864">4:3 — 1152 × 864 (1,0 MP · $0.035)</option>
-              <option value="864x1152">3:4 — 864 × 1152 (1,0 MP · $0.035)</option>
-              <option value="1280x768">5:3 — 1280 × 768 (1,0 MP · $0.035)</option>
-              <option value="1328x752">16:9 — 1328 × 752 (1,0 MP · $0.035)</option>
+              <option value="992x992" selected>Čtverec 1:1 (992 × 992)</option>
+              <option value="1152x864">Na šířku 4:3 (1152 × 864)</option>
+              <option value="864x1152">Na výšku 3:4 (864 × 1152)</option>
+              <option value="1280x768">Na šířku 5:3 (1280 × 768)</option>
+              <option value="1328x752">Široký 16:9 (1328 × 752)</option>
             </select>
           </div>
           <div class="field">
@@ -279,69 +408,69 @@
 
         <div class="field">
           <label for="loraScaleRange">
-            <span>Síla naučeného stylu (LoRA scale)</span>
+            <span>Síla stylu</span>
             <span class="hint" id="loraScaleVal">1.00</span>
           </label>
           <input type="range" id="loraScaleRange" min="0.2" max="1.4" step="0.05" value="1.0">
+          <div class="range-ends"><span>jen náznak</span><span>naplno</span></div>
         </div>
 
         <details>
-          <summary>Pokročilé parametry (kroky, guidance, seed)</summary>
+          <summary>Podrobné nastavení generování</summary>
           <div class="form-row">
             <div class="field">
-              <label for="stepsInput">Kroky inference</label>
+              <label for="stepsInput">Kroky výpočtu</label>
               <input type="number" id="stepsInput" min="10" max="50" value="28">
             </div>
             <div class="field">
-              <label for="guidanceInput">Guidance scale</label>
+              <label for="guidanceInput">Poslušnost promptu (guidance)</label>
               <input type="number" id="guidanceInput" min="1" max="15" step="0.5" value="3.5">
             </div>
           </div>
           <div class="field">
-            <label for="seedInput">Seed (prázdné = náhodný)</label>
+            <label for="seedInput">
+              <span>Seed</span>
+              <span class="hint">prázdné = pokaždé jiný výsledek</span>
+            </label>
             <input type="number" id="seedInput" placeholder="např. 42198">
           </div>
+          <label class="check-row">
+            <input type="checkbox" id="autoTriggerCheck" checked>
+            <span>Doplnit do promptu klíčové slovo stylu, když v něm chybí</span>
+          </label>
         </details>
 
-        <div class="estimate-box">
-          <div>
-            <div class="estimate-label">Odhadovaná cena generování</div>
-            <div class="small-muted">fal.ai účtuje $0.035 za každý započatý megapixel.</div>
-          </div>
-          <div style="text-align:right;">
-            <div class="estimate-val" id="genCostEstimate">$0.035 (~0,82 Kč)</div>
-            <div class="small-muted mono" id="genMpEstimate">1,00 MP · účtováno 1 MP</div>
+        <div class="action-bar">
+          <button type="button" class="btn btn-primary btn-big" id="generateBtn">Vygenerovat</button>
+          <div class="action-price">
+            <strong id="genCostEstimate">$0.035 (~0,82 Kč)</strong>
+            <span class="small-muted" id="genMpEstimate"></span>
           </div>
         </div>
-
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-          <button type="button" class="btn btn-primary" id="generateBtn">Vygenerovat obrázek</button>
-          <span id="genTimer" class="mono small-muted"></span>
-        </div>
+        <p id="genMissing" class="missing-note"></p>
       </div>
     </div>
   </section>
 
-  <!-- GALERIE VÝSLEDKŮ -->
-  <section class="card">
+  <!-- GALERIE -->
+  <section id="gallerySection" class="gallery-section">
     <div class="section-head">
-      <div><h2><span class="step-tag">Výsledky</span>Vygenerované obrázky</h2></div>
-      <div style="display:flex;align-items:center;gap:12px;">
+      <h2>Galerie</h2>
+      <div class="gallery-tools">
         <span class="section-note" id="avgTimeNote"></span>
-        <button type="button" class="btn btn-ghost" id="clearGalleryBtn" style="display:none;">Vyčistit galerii</button>
+        <button type="button" class="btn btn-ghost" id="clearGalleryBtn" hidden>Vyčistit galerii</button>
       </div>
     </div>
-    <div id="galleryContainer">
-      <div class="empty-state">Zatím tu nejsou žádné vygenerované obrázky. Jakmile vygenerujete první, zobrazí se zde i s přesnou cenou a délkou generování.</div>
-    </div>
+    <div id="galleryContainer"></div>
   </section>
 </main>
 
-<div class="lightbox" id="lightbox">
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Zvětšený obrázek">
   <button type="button" class="lightbox-close" id="lightboxClose">Zavřít (Esc)</button>
-  <img id="lightboxImg" alt="Zvětšený obrázek">
+  <img id="lightboxImg" alt="">
 </div>
 
+<script src="demo.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
