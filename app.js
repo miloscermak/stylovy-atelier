@@ -25,7 +25,11 @@
     try { return store ? store.getItem(key) : null; } catch { return null; }
   }
   function storeSet(store, key, value) {
-    try { if (store) store.setItem(key, value); } catch (e) { console.warn('Nelze uložit do prohlížeče:', e); }
+    try {
+      if (!store) return false;
+      store.setItem(key, value);
+      return true;
+    } catch (e) { console.warn('Nelze uložit do prohlížeče:', e); return false; }
   }
   function storeRemove(store, key) {
     try { if (store) store.removeItem(key); } catch { /* nic */ }
@@ -38,6 +42,7 @@
     apiKey: rememberedKey || storeGet(session, STORAGE_KEY_API) || '',
     rememberKey: !!rememberedKey,
     trainAbort: null,
+    trainJob: null,
     czkRate: parseFloat(storeGet(local, STORAGE_KEY_RATE)) || 23.5,
     trainFiles: [],
     styles: loadSavedStyles(),
@@ -132,8 +137,8 @@
 
   function loadSavedStyles() {
     try {
-      const raw = storeGet(local, STORAGE_KEY_STYLES);
-      return raw ? JSON.parse(raw) : [];
+      const parsed = JSON.parse(storeGet(local, STORAGE_KEY_STYLES) || '[]');
+      return Array.isArray(parsed) ? parsed.filter((s) => s && s.id && s.loraUrl) : [];
     } catch { return []; }
   }
 
@@ -150,10 +155,12 @@
     else storeRemove(local, STORAGE_KEY_PENDING);
   }
 
+  const isHttpUrl = (u) => /^https?:\/\/\S+$/.test(u);
+
   // Import přebírá cizí JSON: bez kontroly by chybějící id rozbilo výběr stylu
   // a nečíselná cena shodila vykreslení knihovny (a to i po reloadu, protože se uloží)
   function normalizeImportedStyle(s, usedIds) {
-    if (!s || typeof s.loraUrl !== 'string' || !/^https?:\/\//.test(s.loraUrl)) return null;
+    if (!s || typeof s.loraUrl !== 'string' || !isHttpUrl(s.loraUrl)) return null;
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
     let id = typeof s.id === 'string' && s.id ? s.id : '';
     if (!id || usedIds.has(id)) id = 'style_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -173,7 +180,7 @@
   }
 
   function saveStyles() {
-    storeSet(local, STORAGE_KEY_STYLES, JSON.stringify(state.styles));
+    return storeSet(local, STORAGE_KEY_STYLES, JSON.stringify(state.styles));
   }
 
   const fmtUsd = (v) => '$' + (v >= 1 ? v.toFixed(2) : v.toFixed(3));
@@ -191,9 +198,11 @@
     return { rawMp, billedMp, usd: billedMp * PRICE_PER_MP };
   }
   function slugifyTrigger(str) {
-    // Nejd\u0159\u00edv zkr\u00e1tit, pak o\u0159\u00edznout podtr\u017e\u00edtka \u2013 jinak m\u016f\u017ee trigger kon\u010dit \u201e_\u201c
+    // Nejdřív zkrátit, pak oříznout podtržítka – jinak může trigger končit „_“
     return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 24).replace(/^_+|_+$/g, '');
   }
+  // Česká shoda po číslovce: 1 styl, 2 styly, 5 stylů
+  const plural = (n, one, few, many) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
   function showAlert(el, msg, type = 'err') {
     el.textContent = msg;
     el.className = `alert show ${type}`;
@@ -298,6 +307,8 @@
   }
 
   /* Zpracování obrázků */
+  // Jen formáty, které umí prohlížeč i fal.ai (přetažením jde jinak podstrčit i HEIC, SVG nebo GIF)
+  const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
   function loadImageFromFile(file) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
@@ -318,7 +329,7 @@
   }
   async function processImageToBytes(file, maxSide, maxMp = 0) {
     if (maxSide === 0 && maxMp === 0) {
-      return { bytes: new Uint8Array(await file.arrayBuffer()), ext: (file.name.split('.').pop() || 'jpg').toLowerCase() };
+      return { bytes: new Uint8Array(await file.arrayBuffer()), ext: IMAGE_TYPES[file.type] || 'jpg' };
     }
     const { img, url } = await loadImageFromFile(file);
     try {
@@ -336,22 +347,23 @@
       ctx.fillRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0, w, h);
       const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.91));
+      if (!blob) throw new Error(`Obrázek ${file.name} se nepodařilo zpracovat (možná je moc velký).`);
       return { bytes: new Uint8Array(await blob.arrayBuffer()), blob, width: w, height: h, ext: 'jpg' };
     } finally { URL.revokeObjectURL(url); }
   }
-  async function makeTinyThumbDataUrl(file) {
+  async function makeThumbDataUrl(file) {
+    const { img, url } = await loadImageFromFile(file);
     try {
-      const { img, url } = await loadImageFromFile(file);
+      const size = 160;
       const c = document.createElement('canvas');
-      c.width = 96; c.height = 96;
+      c.width = size; c.height = size;
       const min = Math.min(img.naturalWidth, img.naturalHeight);
       const ctx = c.getContext('2d');
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, 96, 96);
-      ctx.drawImage(img, (img.naturalWidth - min) / 2, (img.naturalHeight - min) / 2, min, min, 0, 0, 96, 96);
-      URL.revokeObjectURL(url);
-      return c.toDataURL('image/jpeg', 0.72);
-    } catch { return ''; }
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(img, (img.naturalWidth - min) / 2, (img.naturalHeight - min) / 2, min, min, 0, 0, size, size);
+      return c.toDataURL('image/jpeg', 0.75);
+    } finally { URL.revokeObjectURL(url); }
   }
 
   /* fal.ai REST klient */
@@ -395,38 +407,59 @@
   function sleep(ms, signal) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(signal.reason);
-      const t = setTimeout(resolve, ms);
-      signal?.addEventListener('abort', () => { clearTimeout(t); reject(signal.reason); }, { once: true });
+      const onAbort = () => { clearTimeout(t); reject(signal.reason); };
+      const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+      signal?.addEventListener('abort', onAbort, { once: true });
     });
+  }
+
+  // Přechodná chyba: úloha na fal.ai běží dál, jen se na ni teď nedá zeptat
+  // (výpadek sítě, neúplná odpověď, špatný klíč, přetížení, chyba serveru)
+  function isTransient(err) {
+    return err instanceof TypeError || err instanceof SyntaxError
+      || [401, 403, 408, 429].includes(err?.status) || err?.status >= 500;
+  }
+
+  // Dotaz na frontu, který krátký výpadek přečká. Špatný klíč se opakováním nespraví, ten hlásí hned.
+  async function falGetJson(url, prefix, signal) {
+    const RETRIES = 5;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const resp = await fetch(url, { headers: { 'Authorization': `Key ${state.apiKey}` }, signal });
+        if (!resp.ok) throw await httpError(prefix, resp);
+        return await resp.json();
+      } catch (err) {
+        if (!isTransient(err) || err.status === 401 || err.status === 403 || attempt >= RETRIES) throw err;
+        await sleep(1000 * 2 ** attempt, signal);
+      }
+    }
   }
 
   // Fronta fal.ai vrací jen IN_QUEUE, IN_PROGRESS a COMPLETED; chyba přijde jako pole `error` u COMPLETED
   async function falQueuePoll(status_url, response_url, { pollMs = 2000, onUpdate, signal } = {}) {
-    const headers = { 'Authorization': `Key ${state.apiKey}` };
     let seenLogs = 0;
-
     while (true) {
       await sleep(pollMs, signal);
-      const stResp = await fetch(`${status_url}?logs=1`, { headers, signal });
-      if (!stResp.ok) throw await httpError('Chyba při kontrole stavu', stResp);
-      const st = await stResp.json();
+      const st = await falGetJson(`${status_url}?logs=1`, 'Chyba při kontrole stavu', signal);
       if (onUpdate) {
         const newLogs = Array.isArray(st.logs) ? st.logs.slice(seenLogs) : [];
         seenLogs = Array.isArray(st.logs) ? st.logs.length : seenLogs;
         onUpdate(st, newLogs);
       }
       if (st.status === 'COMPLETED') {
-        if (st.error) throw new Error(`Úloha skončila chybou: ${st.error}`);
-        const resResp = await fetch(response_url, { headers, signal });
-        if (!resResp.ok) throw await httpError('Nelze načíst výsledek', resResp);
-        return await resResp.json();
+        if (st.error) {
+          const err = new Error(`Úloha skončila chybou: ${st.error}`);
+          err.type = st.error_type;
+          throw err;
+        }
+        return await falGetJson(response_url, 'Nelze načíst výsledek', signal);
       }
     }
   }
 
   /* Vykreslování UI */
   function escapeHtml(s) {
-    return String(s || '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   }
   function getActiveStyle() {
     return state.styles.find((s) => s.id === state.selectedStyleId) || null;
@@ -436,8 +469,6 @@
     els.rememberKeyCheck.checked = state.rememberKey;
     els.czkRateInput.value = state.czkRate;
     renderKeyBadge();
-    updateTrainControls();
-    updateGenControls();
   }
   function renderKeyBadge() {
     const typed = els.apiKeyInput.value.trim();
@@ -469,13 +500,12 @@
       els.datasetCountBadge.textContent = `${count} obrázků — připraveno k tréninku`;
     }
     els.trainThumbGrid.innerHTML = '';
-    state.trainFiles.forEach((item, idx) => {
+    state.trainFiles.forEach((item) => {
       const div = document.createElement('div');
       div.className = 'thumb';
-      div.innerHTML = `<img src="${item.url}" alt=""><button type="button" class="thumb-remove" title="Odebrat">×</button>`;
+      div.innerHTML = `${item.thumb ? `<img src="${item.thumb}" alt="">` : ''}<button type="button" class="thumb-remove" aria-label="Odebrat ${escapeHtml(item.file.name)}">×</button>`;
       div.querySelector('.thumb-remove').addEventListener('click', () => {
-        URL.revokeObjectURL(item.url);
-        state.trainFiles.splice(idx, 1);
+        state.trainFiles = state.trainFiles.filter((t) => t !== item);
         renderDataset();
       });
       els.trainThumbGrid.appendChild(div);
@@ -490,7 +520,6 @@
     els.startTrainBtn.disabled = !valid || !state.apiKey.trim() || state.isTraining;
     // Zrušit jde jen úlohu, která už je odeslaná na fal.ai
     els.cancelTrainBtn.hidden = !state.trainAbort;
-    // Dřív se tlačítko aktualizovalo jen v renderDataset, takže během tréninku zůstalo aktivní
     els.clearDatasetBtn.disabled = state.trainFiles.length === 0 || state.isTraining;
   }
   function renderStyles() {
@@ -597,7 +626,7 @@
           </div>
           <div class="result-prompt">${escapeHtml(item.prompt)}</div>
           <div class="result-meta">
-            <span>${item.width}×${item.height} px</span>
+            <span>${escapeHtml(item.width)}×${escapeHtml(item.height)} px</span>
             <span>LoRA: ${item.loraScale}</span>
             ${item.mode === 'i2i' ? `<span>Síla: ${item.strength}</span>` : ''}
             ${item.seed != null ? `<span>${isBatch ? 'Seed dávky' : 'Seed'}: ${escapeHtml(item.seed)}</span>` : ''}
@@ -619,7 +648,7 @@
           const u = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = u;
-          a.download = `${slugifyTrigger(item.styleName).toLowerCase() || 'obrazek'}-${item.seed || Date.now()}.png`;
+          a.download = `${slugifyTrigger(item.styleName).toLowerCase() || 'obrazek'}-${item.seed ?? Date.now()}${isBatch ? `-${item.variant}` : ''}.png`;
           a.click();
           setTimeout(() => URL.revokeObjectURL(u), 1500);
         } catch { window.open(item.url, '_blank', 'noopener'); }
@@ -650,25 +679,40 @@
   }
 
   /* Akce: trénink */
-  function addTrainFiles(fileList) {
+  async function addTrainFiles(fileList) {
     clearAlert(els.trainAlert);
     // Stejný soubor přidaný dvakrát by v datasetu jen zkresloval styl
     const fileKey = (f) => `${f.name}|${f.size}|${f.lastModified}`;
     const known = new Set(state.trainFiles.map((t) => fileKey(t.file)));
-    let skipped = 0;
-    for (const file of Array.from(fileList).filter((f) => f.type.startsWith('image/'))) {
-      if (known.has(fileKey(file))) { skipped++; continue; }
-      if (state.trainFiles.length >= 50) {
-        showAlert(els.trainAlert, 'Bylo dosaženo maxima 50 obrázků. Další soubory nebyly přidány.', 'err');
-        break;
-      }
+    const added = [], notes = [], broken = [];
+    let duplicates = 0, unsupported = 0, overLimit = 0;
+    for (const file of Array.from(fileList)) {
+      if (!IMAGE_TYPES[file.type]) { unsupported++; continue; }
+      if (known.has(fileKey(file))) { duplicates++; continue; }
+      if (state.trainFiles.length >= 50) { overLimit++; continue; }
       known.add(fileKey(file));
-      state.trainFiles.push({ file, name: file.name, url: URL.createObjectURL(file) });
-    }
-    if (skipped && !els.trainAlert.classList.contains('show')) {
-      showAlert(els.trainAlert, `Přeskočeno ${skipped} duplicitních souborů.`, 'ok');
+      const item = { file, thumb: '' };
+      state.trainFiles.push(item);
+      added.push(item);
     }
     renderDataset();
+
+    // Malé náhledy místo originálů: 50 fotek z mobilu v plném rozlišení by zabralo gigabajty paměti.
+    // Zároveň se hned pozná poškozený soubor, ne až uprostřed přípravy tréninku.
+    for (const item of added) {
+      try { item.thumb = await makeThumbDataUrl(item.file); }
+      catch {
+        broken.push(item.file.name);
+        state.trainFiles = state.trainFiles.filter((t) => t !== item);
+      }
+    }
+    if (added.length) renderDataset();
+
+    if (overLimit) notes.push(`Maximum je 50 obrázků, ${overLimit} se už nevešlo.`);
+    if (unsupported) notes.push(`Nepodporovaný formát: ${plural(unsupported, 'soubor', 'soubory', 'souborů')} (jde jen JPG, PNG a WebP).`);
+    if (broken.length) notes.push(`Nejde otevřít: ${broken.join(', ')}.`);
+    if (duplicates) notes.push(`Přeskočeno: ${plural(duplicates, 'duplicitní soubor', 'duplicitní soubory', 'duplicitních souborů')}.`);
+    if (notes.length) showAlert(els.trainAlert, notes.join(' '), overLimit || unsupported || broken.length ? 'err' : 'ok');
   }
   // Popis obsahu tréninkového obrázku. Záměrně bez stylu a techniky:
   // kdyby popisek říkal „pencil sketch“, styl by se navázal na tato slova místo na trigger.
@@ -678,34 +722,44 @@
     + 'sketch, illustration, painting or photo. Start directly with the subject, for example: '
     + '"a woman sitting on a chair with her legs crossed, looking to the left".';
 
+  // Nástupce ukončeného fal-ai/any-llm/vision; model je stejný, jaký měl jako výchozí
+  const TRAIN_CAPTION_ENDPOINT = 'openrouter/router/vision';
+  const TRAIN_CAPTION_MODEL = 'google/gemini-3.1-flash-lite';
+
   async function captionTrainingImage(file) {
     // Menší kopie stačí a nahraje se rychleji
     const p = await processImageToBytes(file, 768, 0);
     const url = await falUploadBlob(p.blob, `caption_${Date.now()}.jpg`, 'image/jpeg');
-    const res = await falQueueRun('fal-ai/any-llm/vision', { prompt: TRAIN_CAPTION_PROMPT, image_urls: [url] }, {
+    const res = await falQueueRun(TRAIN_CAPTION_ENDPOINT, {
+      model: TRAIN_CAPTION_MODEL, prompt: TRAIN_CAPTION_PROMPT, image_urls: [url], temperature: 0.2
+    }, {
       pollMs: 800, signal: AbortSignal.timeout(120_000)
     });
-    if (res?.error) throw new Error(String(res.error));
-    return String(res?.output || '').replace(/\s+/g, ' ').replace(/^["'\s]+|["'.\s]+$/g, '').trim();
+    const caption = String(res?.output || '').replace(/\s+/g, ' ').replace(/^["'\s]+|["'.\s]+$/g, '').trim();
+    // Prázdná odpověď je taky selhání, jinak by se do statistiky nezapočítala
+    if (!caption) throw new Error('Model vrátil prázdný popis.');
+    return caption;
   }
 
   // Popíše celý dataset (4 obrázky současně). Pár selhání nevadí – ty obrázky dostanou jen trigger.
   async function captionDataset(files, triggerWord) {
     const captions = new Array(files.length).fill('');
-    let done = 0, failed = 0, next = 0;
-    appendLog(`Popisuji obsah ${files.length} obrázků (fal-ai/any-llm/vision)…`, 'info');
+    const maxFailed = files.length / 5;
+    let done = 0, failed = 0, next = 0, lastError = null;
+    appendLog(`Popisuji obsah ${files.length} obrázků (${TRAIN_CAPTION_ENDPOINT})…`, 'info');
     const worker = async () => {
-      while (next < files.length) {
+      // Když je jasné, že popisování nefunguje, nemá smysl zkoušet (a platit) zbytek
+      while (next < files.length && failed <= maxFailed) {
         const i = next++;
         try { captions[i] = await captionTrainingImage(files[i]); }
-        catch (e) { failed++; console.warn('Popisek selhal:', e); }
+        catch (e) { failed++; lastError = e; console.warn('Popisek selhal:', e); }
         done++;
         if (done % 10 === 0 || done === files.length) appendLog(`Popsáno ${done}/${files.length}…`);
       }
     };
     await Promise.all(Array.from({ length: 4 }, worker));
-    if (failed > files.length / 5) {
-      throw new Error(`Nepodařilo se popsat ${failed} z ${files.length} obrázků. Zkuste to znovu, nebo popisky vypněte.`);
+    if (failed > maxFailed) {
+      throw new Error(`Popisování obrázků nefunguje (${lastError.message}). Zkuste to znovu, nebo popisky vypněte.`);
     }
     if (failed) appendLog(`Bez popisku (selhal): ${failed} z ${files.length} – tyto obrázky dostanou jen klíčové slovo.`, 'err');
     // Za klíčovým slovem pokračuje věta malým písmenem („STYL_X, a woman…“)
@@ -719,12 +773,20 @@
     const count = files.length;
     if (count < 10 || count > 50) return showAlert(els.trainAlert, 'Nahrajte prosím 10 až 50 obrázků.');
 
+    // Starší zaplacený trénink, u kterého se jen přerušilo sledování: nový by přepsal jeho záznam a styl by se ztratil
+    const unfinished = loadPendingTraining();
+    if (unfinished && !confirm(`Trénink „${unfinished.styleName}“ možná na fal.ai ještě běží. Když spustíte nový, tenhle už nedohledáme.\n\nOpravdu ho zahodit? (Zrušit = nejdřív dokončit ten starší)`)) {
+      return resumePendingTraining();
+    }
+
     const typedName = els.styleNameInput.value.trim();
     const styleName = typedName || `Styl ${new Date().toLocaleDateString('cs-CZ')}`;
     // Trigger z data („STYL_STYL_9_12_2026“) je dlouhý a plný číslic, model se ho učí špatně.
     // Bez názvu proto krátké náhodné slovo z písmen.
     const randomWord = () => Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPRSTUVXZ'[Math.floor(Math.random() * 21)]).join('');
-    const triggerWord = slugifyTrigger(els.triggerWordInput.value.trim() || `STYL_${typedName ? slugifyTrigger(typedName) : randomWord()}`);
+    // Slug může vyjít prázdný (samá interpunkce, nelatinkové písmo) – i pak je potřeba platné slovo
+    const triggerWord = slugifyTrigger(els.triggerWordInput.value)
+      || slugifyTrigger(`STYL_${slugifyTrigger(typedName) || randomWord()}`);
     const steps = parseInt(els.trainStepsSelect.value, 10) || 1000;
     const maxSide = parseInt(els.datasetMaxSide.value, 10);
     const trainCostUsd = steps * PRICE_PER_TRAIN_STEP;
@@ -763,7 +825,7 @@
       appendLog(`ZIP archiv připraven (${(zipBlob.size / 1048576).toFixed(2)} MB). Nahrávám na fal.ai CDN…`, 'info');
       const zipUrl = await falUploadBlob(zipBlob, `style_dataset_${Date.now()}.zip`, 'application/zip');
       // Náhled teď, dokud máme soubory – po obnovení stránky už nebudou k dispozici
-      const thumb = await makeTinyThumbDataUrl(files[0]);
+      const thumb = await makeThumbDataUrl(files[0]).catch(() => '');
       appendLog(`Nahráno. Spouštím trénink (${steps} kroků, trigger: ${triggerWord}, ${useCaptions ? 's popisky' : 'bez popisků'})…`, 'info');
 
       // is_style podle dokumentace fal.ai vypíná vlastní popisky a použije jen trigger –
@@ -829,21 +891,22 @@
         state.sessionSpendUsd += job.trainCostUsd;
       }
       state.selectedStyleId = style.id;
-      savePendingTraining(null);
-      saveStyles();
+      // Záznam o tréninku smazat, až když je styl opravdu uložený
+      const saved = saveStyles();
+      if (saved) savePendingTraining(null);
       renderStyles();
       updateSessionStats();
       appendLog(`Hotovo za ${fmtDuration(durationMs)}. Cena: ${fmtUsd(job.trainCostUsd)} (~${fmtCzk(job.trainCostUsd)}).`, 'ok');
       showAlert(els.trainAlert, `Styl „${job.styleName}“ byl úspěšně natrénován (${fmtDuration(durationMs)}, ${fmtUsd(job.trainCostUsd)}) a aktivován.`, 'ok');
+      if (!saved) showAlert(els.trainAlert, `Styl „${job.styleName}“ je hotový, ale prohlížeč ho odmítl uložit. Stáhněte si ho hned tlačítkem Export, jinak po zavření stránky zmizí.`, 'err');
     } catch (err) {
       // Přechodné chyby (výpadek spojení, špatný klíč, chyba serveru) úlohu na fal.ai nezastaví –
       // záznam necháme, aby šlo sledování obnovit. Ostatní chyby jsou konečné.
-      const transient = err instanceof TypeError || err.status === 401 || err.status === 403 || err.status >= 500;
-      if (err?.name === 'AbortError') {
+      if (err?.name === 'AbortError' || err.type === 'client_cancelled') {
         savePendingTraining(null);
         appendLog('Trénink zrušen.', 'err');
         showAlert(els.trainAlert, 'Trénink byl zrušen. Pokud už na fal.ai běžel, může být částečně účtován.', 'err');
-      } else if (transient) {
+      } else if (isTransient(err)) {
         appendLog(`Sledování přerušeno: ${err.message}`, 'err');
         showAlert(els.trainAlert, `Sledování tréninku se přerušilo (${err.message}). Trénink na fal.ai běží dál – obnovte stránku a sledování se obnoví.`, 'err');
       } else {
@@ -864,10 +927,20 @@
     const job = state.trainJob;
     if (!job || !state.trainAbort) return;
     if (!confirm('Zrušit trénink? Pokud ještě čeká ve frontě, nic nezaplatíte. Pokud už běží, fal.ai se ho pokusí zastavit.')) return;
+    let status = 0;
     try {
-      await fetch(job.cancelUrl, { method: 'PUT', headers: { 'Authorization': `Key ${state.apiKey}` } });
-    } catch { /* i když se zrušení na serveru nepovede, sledování ukončíme */ }
-    state.trainAbort?.abort();
+      const resp = await fetch(job.cancelUrl, { method: 'PUT', headers: { 'Authorization': `Key ${state.apiKey}` } });
+      status = resp.status;
+    } catch { /* bez spojení zůstane status 0 */ }
+    // Mezitím mohl trénink doběhnout – nebo vyměnit úlohu – pak už není co rušit
+    if (state.trainJob !== job) return;
+    // 200 = vyřazeno z fronty, 404 = úloha neexistuje: konec sledování.
+    if (status === 200 || status === 404) return state.trainAbort?.abort();
+    // Jinak sledovat dál: 202 je jen žádost (trénink může doběhnout) a 400 znamená, že je hotovo.
+    // Kdyby se sledování ukončilo hned, zaplacený styl by se ztratil.
+    if (status === 202) appendLog('Žádost o zrušení odeslána, čekám na potvrzení…', 'info');
+    else if (status === 400) appendLog('Trénink už doběhl, zrušit nejde. Načítám hotový styl…', 'info');
+    else showAlert(els.trainAlert, 'Zrušení se nepodařilo odeslat, trénink běží dál. Zkuste to prosím znovu.', 'err');
   }
 
   function resumePendingTraining() {
@@ -898,9 +971,14 @@
 
   /* Akce: generování */
   async function setRefPhoto(file) {
-    if (!file || !file.type.startsWith('image/')) return;
+    clearAlert(els.genAlert);
+    if (!IMAGE_TYPES[file.type]) return showAlert(els.genAlert, 'Tenhle formát neumím. Nahrajte prosím JPG, PNG nebo WebP.');
+    let loaded;
+    try { loaded = await loadImageFromFile(file); }
+    catch (err) { return showAlert(els.genAlert, `${err.message}. Soubor je nejspíš poškozený.`); }
+    // Starou fotku zahodit, až když se nová opravdu načetla
     if (state.refPhoto?.url) URL.revokeObjectURL(state.refPhoto.url);
-    const { img, url } = await loadImageFromFile(file);
+    const { img, url } = loaded;
     state.refPhoto = { file, url, name: file.name, width: img.naturalWidth, height: img.naturalHeight };
     els.refPhotoImg.src = url;
     els.refPhotoName.textContent = file.name;
@@ -931,9 +1009,11 @@
     clearAlert(els.genAlert);
     const style = getActiveStyle();
     if (!style) return showAlert(els.genAlert, 'Nejprve vyberte nebo natrénujte výtvarný styl.');
+    // Režim si zapamatovat – uživatel může během generování přepnout záložku
+    const mode = state.genMode;
     const userPrompt = els.promptInput.value.trim();
-    if (state.genMode === 't2i' && !userPrompt) return showAlert(els.genAlert, 'Zadejte textový prompt.');
-    if (state.genMode === 'i2i' && !state.refPhoto) return showAlert(els.genAlert, 'Nahrajte předlohovou fotografii.');
+    if (mode === 't2i' && !userPrompt) return showAlert(els.genAlert, 'Zadejte textový prompt.');
+    if (mode === 'i2i' && !state.refPhoto) return showAlert(els.genAlert, 'Nahrajte předlohovou fotografii.');
 
     const loraScale = parseFloat(els.loraScaleRange.value) || 1.0;
     const numImages = parseInt(els.numImagesSelect.value, 10) || 1;
@@ -961,7 +1041,7 @@
       };
       if (seed !== undefined && !Number.isNaN(seed)) payload.seed = seed;
 
-      if (state.genMode === 't2i') {
+      if (mode === 't2i') {
         const [width, height] = els.sizeSelect.value.split('x').map(Number);
         payload.image_size = { width, height };
       } else {
@@ -1000,16 +1080,15 @@
       const nsfwFlags = Array.isArray(result?.has_nsfw_concepts) ? result.has_nsfw_concepts : [];
 
       images.forEach((imgObj, i) => {
-        const w = imgObj.width || 1000, h = imgObj.height || 1000;
+        const w = imgObj.width || payload.image_size.width, h = imgObj.height || payload.image_size.height;
         const cost = calcImageCost(w, h);
         state.sessionSpendUsd += cost.usd;
         state.gallery.unshift({
-          id: 'img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
           url: imgObj.url, refUrl: refPreviewUrl, width: w, height: h,
           billedMp: cost.billedMp, costUsd: cost.usd, durationMs: totalDurationMs, gpuSeconds: gpuSec,
-          prompt, mode: state.genMode, styleName: style.name, loraScale,
-          strength: state.genMode === 'i2i' ? strength : null, seed: outSeed,
-          batchId, batchSize: images.length, nsfw: nsfwFlags[i] === true
+          prompt, mode, styleName: style.name, loraScale,
+          strength: mode === 'i2i' ? strength : null, seed: outSeed,
+          batchId, batchSize: images.length, variant: i + 1, nsfw: nsfwFlags[i] === true
         });
       });
       renderGallery();
@@ -1019,7 +1098,7 @@
     } catch (err) {
       if (refPreviewUrl) URL.revokeObjectURL(refPreviewUrl);
       const msg = err?.name === 'TimeoutError'
-        ? `Generování trvá déle než ${GEN_TIMEOUT_MS / 60000} minut, čekání jsem ukončil. Zkuste to znovu později.`
+        ? `${phase === 'Generuji' ? 'Generování' : 'Popis fotky'} trvá příliš dlouho, čekání jsem ukončil. Zkuste to znovu později.`
         : err.message;
       showAlert(els.genAlert, `Generování se nezdařilo: ${msg}`, 'err');
     } finally {
@@ -1066,9 +1145,10 @@
     renderApiStatus();
   });
   els.cancelTrainBtn.addEventListener('click', cancelTraining);
-  // Během přípravy a nahrávání datasetu ještě není co obnovit – zavření stránky by práci zahodilo
+  // Během přípravy a nahrávání datasetu ještě není co obnovit, a generování se neobnovuje vůbec –
+  // zavření stránky by zahodilo práci i zaplacený obrázek
   window.addEventListener('beforeunload', (e) => {
-    if (state.isTraining && !state.trainAbort) { e.preventDefault(); e.returnValue = ''; }
+    if ((state.isTraining && !state.trainAbort) || state.isGenerating) { e.preventDefault(); e.returnValue = ''; }
   });
   els.czkRateInput.addEventListener('input', () => {
     const v = parseFloat(els.czkRateInput.value);
@@ -1090,6 +1170,10 @@
   els.triggerWordInput.addEventListener('input', () => {
     els.triggerWordInput.dataset.touched = els.triggerWordInput.value.trim() ? '1' : '';
   });
+  // Po dopsání ukázat přesně to slovo, které se pošle do API
+  els.triggerWordInput.addEventListener('change', () => {
+    els.triggerWordInput.value = slugifyTrigger(els.triggerWordInput.value);
+  });
 
   els.trainDropzone.addEventListener('click', () => els.trainFileInput.click());
   els.trainFileInput.addEventListener('change', (e) => { addTrainFiles(e.target.files); e.target.value = ''; });
@@ -1098,7 +1182,6 @@
   els.trainDropzone.addEventListener('drop', (e) => addTrainFiles(e.dataTransfer.files));
 
   els.clearDatasetBtn.addEventListener('click', () => {
-    state.trainFiles.forEach((f) => URL.revokeObjectURL(f.url));
     state.trainFiles = [];
     renderDataset();
   });
@@ -1110,7 +1193,7 @@
     // Cizí LoRA má trigger přesně takový, s jakým byla trénována – neupravovat (velikost písmen, diakritika); může být i prázdný
     const triggerWord = els.manualStyleTrigger.value.trim();
     const loraUrl = els.manualStyleUrl.value.trim();
-    if (!name || !loraUrl.startsWith('http')) return showAlert(els.trainAlert, 'Zadejte název stylu a platnou URL (.safetensors).');
+    if (!name || !isHttpUrl(loraUrl)) return showAlert(els.trainAlert, 'Zadejte název stylu a platnou URL (.safetensors).');
     const s = { id: 'style_' + Date.now(), name, triggerWord, loraUrl, thumb: '', createdAt: new Date().toISOString() };
     state.styles.unshift(s); state.selectedStyleId = s.id;
     saveStyles(); renderStyles();
@@ -1138,7 +1221,7 @@
         state.styles.push(style); seen.add(style.loraUrl); ids.add(style.id); added++;
       }
       saveStyles(); renderStyles();
-      showAlert(els.trainAlert, `Importováno ${added} stylů.`, 'ok');
+      showAlert(els.trainAlert, added ? `Import hotový: ${plural(added, 'nový styl', 'nové styly', 'nových stylů')}.` : 'V souboru není žádný nový styl.', 'ok');
     } catch (err) { showAlert(els.trainAlert, `Import selhal: ${err.message}`); }
     e.target.value = '';
   });
@@ -1201,6 +1284,13 @@
   els.lightboxClose.addEventListener('click', closeLb);
   els.lightbox.addEventListener('click', (e) => { if (e.target === els.lightbox) closeLb(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLb(); });
+
+  // Knihovnu může změnit i jiná otevřená karta. Bez načtení by ji tahle při příštím uložení přepsala starou verzí.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORAGE_KEY_STYLES) return;
+    state.styles = loadSavedStyles();
+    renderStyles();
+  });
 
   renderApiStatus();
   renderDataset();
