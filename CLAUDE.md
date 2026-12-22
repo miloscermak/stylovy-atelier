@@ -1,6 +1,6 @@
 # Stylový ateliér
 
-Webová aplikace, která naučí model FLUX výtvarný styl z 10–50 obrázků (LoRA trénink na fal.ai) a pak v tomto stylu generuje nové obrázky z textu nebo z fotky. Čistě statická stránka bez backendu a bez build kroku. Nasazená na Netlify jako projekt pro AIdvent.
+Webová aplikace, která naučí model FLUX výtvarný styl z 10–50 obrázků (LoRA trénink na fal.ai) a pak v tomto stylu generuje nové obrázky z textu nebo z fotky. Čistě statická stránka bez backendu a bez build kroku. Běží na https://atelier.inspiruj.se (Netlify, web `stylovy-atelier`, DNS u Hostingeru) jako projekt pro AIdvent. Nasazuje se ručně: `netlify deploy --prod`, push na GitHub sám nic nenasadí.
 
 ## Soubory
 Veřejný web je jen složka `web/`, nic jiného Netlify nepublikuje.
